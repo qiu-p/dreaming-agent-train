@@ -1,0 +1,50 @@
+{
+  "proxy_url": "http://127.0.0.1:8100",
+  "llm_url": "http://127.0.0.1:8000",
+  "model": "Qwen/Qwen3-14B",
+  "policy_version": "local-checkpoint-step-0",
+  "purpose": "train",
+  "admin_key_env": "SKILL_RSI_CAPTURE_ADMIN_KEY",
+  "benchmark": {
+    "kind": "librarian",
+    "manifest": "../state/librarian-inputs/tasks.json",
+    "private_manifest": "../state/librarian-inputs/private/tasks.json",
+    "grader_python": "../.venv-librarian/bin/python",
+    "image": "skill-rsi-librarian-task:dev",
+    "network": "bridge"
+  },
+  "harnesses": [
+    {
+      "name": "custom",
+      "id": "mini-swe",
+      "version": "mini-swe-agent@2.2.8+litellm@1.81.7",
+      "command": [
+        "/opt/mini-swe/bin/python",
+        "/opt/mini-swe/runner.py"
+      ],
+      "args": [
+        "--step-limit",
+        "32",
+        "--action-timeout",
+        "120"
+      ],
+      "runtime": {
+        "image": "skill-rsi-mini-swe-tool:dev",
+        "mount_path": "/opt/mini-swe",
+        "source_path": "/opt/mini-swe",
+        "mode": "volume",
+        "pull_policy": "missing"
+      }
+    }
+  ],
+  "output": "../runs/librarian-rollouts",
+  "group_size": 2,
+  "concurrency": 2,
+  "max_model_calls": 32,
+  "timeout_seconds": 900,
+  "sampling": {
+    "temperature": 1.0,
+    "top_p": 1.0,
+    "top_k": -1
+  }
+}

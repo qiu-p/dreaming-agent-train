@@ -1,0 +1,8 @@
+{
+  "kind": "librarian",
+  "manifest": "../../runs/librarian-inputs/tasks.json",
+  "private_manifest": "../../runs/librarian-inputs/private/tasks.json",
+  "grader_python": "../../.venv-librarian/bin/python",
+  "image": "skill-rsi-librarian:dev",
+  "network": "bridge"
+}

@@ -1,0 +1,38 @@
+{
+  "schema": "skill-rsi.component.v1",
+  "component_id": "model-memory",
+  "version": "1",
+  "form": "middleware",
+  "engine": "model",
+  "entrypoint": "prompt.md",
+  "scope": {
+    "hosts": [
+      "codex",
+      "claude_code",
+      "dsh"
+    ],
+    "modes": [
+      "apply",
+      "shadow"
+    ]
+  },
+  "trigger": {
+    "boundaries": [
+      "before_action"
+    ]
+  },
+  "required_capabilities": [],
+  "action": {
+    "kind": "append_context",
+    "target": "context.memory",
+    "writes": [
+      "context.memory"
+    ]
+  },
+  "state_version": "v1",
+  "budget": {
+    "max_decision_ms": 30000,
+    "max_model_tokens": 1024
+  },
+  "fallback": "native"
+}

@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.venv-*/
+.env
+.codex/config.toml
+.codex/hooks.json
+.skill-rsi/
+.skill-rsi-install.lock
+build/
+dist/
+runs/

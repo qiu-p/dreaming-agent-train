@@ -1,0 +1,18 @@
+{
+  "library-model-example": {
+    "corpus_id": "synthetic-facts-v1",
+    "documents": [
+      {"path": "facts.txt", "content": "Capital: Paris\nRiver: Seine\n"}
+    ],
+    "questions": [
+      {"question": "What is the capital in the provided source?", "answer": "Paris"}
+    ],
+    "executor": {"mode": "extractive"},
+    "evaluation": {
+      "mode": "model",
+      "reward_mode": "hybrid",
+      "answerer": {"backend": "vllm", "model": "frozen-answerer", "base_url": "http://127.0.0.1:8101/v1"},
+      "judge": {"backend": "vllm", "model": "frozen-judge", "base_url": "http://127.0.0.1:8102/v1"}
+    }
+  }
+}

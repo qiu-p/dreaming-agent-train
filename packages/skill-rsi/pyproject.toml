@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "skill-rsi"
+version = "0.6.0.dev4"
+description = "CLI for evidence-based memory strategies and harness extensions"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE*", "skill_rsi/**/LICENSE*"]
+dependencies = []
+
+[project.optional-dependencies]
+yaml = ["PyYAML>=6"]
+librarian = ["pydantic>=2.9,<3"]
+rollout = [
+    "openenv @ git+https://github.com/huggingface/OpenEnv.git@f7a643069b745f9f40824f2408f8f23ce18e4180",
+    "httpx[socks]>=0.28.1",
+]
+
+[project.scripts]
+skill-rsi = "skill_rsi.cli:main"
+
+[project.entry-points."skill_rsi.benchmarks"]
+librarian = "skill_rsi.benchmarks.librarian:create_benchmark"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["skill_rsi*"]
+namespaces = false

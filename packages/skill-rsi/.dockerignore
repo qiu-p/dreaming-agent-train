@@ -1,0 +1,15 @@
+# The builder image contains public runtime code only.
+**
+!docker/
+!docker/librarian.Dockerfile
+!skill_rsi/
+!skill_rsi/__init__.py
+!skill_rsi/benchmarks/
+!skill_rsi/benchmarks/librarian/
+!skill_rsi/benchmarks/librarian/__init__.py
+!skill_rsi/benchmarks/librarian/schema.py
+!skill_rsi/benchmarks/librarian/runtime.py
+!skill_rsi/benchmarks/librarian/cli.py
+!skill_rsi/rollout/
+!skill_rsi/rollout/runners/
+!skill_rsi/rollout/runners/*.py

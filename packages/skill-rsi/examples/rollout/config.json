@@ -1,0 +1,15 @@
+{
+  "proxy_url": "http://127.0.0.1:8100",
+  "llm_url": "http://127.0.0.1:8000",
+  "model": "Qwen/Qwen3.5-4B",
+  "policy_version": "local-checkpoint-step-0",
+  "tasks": "tasks.json",
+  "output": "../../runs/dreaming-sample",
+  "harnesses": [{"name": "codex"}],
+  "group_size": 2,
+  "concurrency": 2,
+  "sampling": {"temperature": 1.0, "top_p": 1.0, "top_k": -1},
+  "max_model_calls": 32,
+  "timeout_seconds": 900,
+  "verifier": {"argv": ["python", "verify.py"], "timeout_seconds": 30}
+}

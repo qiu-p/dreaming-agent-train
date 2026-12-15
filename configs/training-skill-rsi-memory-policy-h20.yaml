@@ -1,0 +1,94 @@
+# Opt-in example. Set a tested CLI version/tool image and deploy compatible task dependencies.
+# This does not modify the existing plain Librarian/Mini SWE recipe.
+# Strict delivery evidence is required; hook-only submitted receipts do not qualify.
+version: 1
+run_id: skill-rsi-memory-policy-001
+runner_fqn: skill_rsi.integrations.uni_agent.run_task
+model:
+  path: Qwen/Qwen3-14B
+  served_name: policy
+  tool_parser: hermes
+data:
+  catalog: ../state/skill-rsi-tasks.sqlite
+  validation: ../state/skill-rsi-eval.jsonl
+  train_batch_size: 16
+  gen_batch_size: 1
+  slots: 8192
+  seed: 42
+  max_prompt_length: 8192
+  max_response_length: 8192
+  harnesses:
+  - name: codex-memory-policy
+    agent:
+      name: skill_rsi_harness
+      harness:
+        name: codex
+        id: codex-memory-policy
+        version: YOUR_TESTED_CODEX_VERSION
+        command: /opt/codex/vendor/x86_64-unknown-linux-musl/bin/codex
+        runtime:
+          image: skill-rsi-codex-tool:tested
+          source_path: /
+          mount_path: /opt/codex
+          mode: volume
+          pull_policy: never
+        intervention:
+          kind: skill_rsi
+          python: python
+          train_target: memory_policy
+          delivery_requirement: confirmed
+          required_capabilities:
+          - append_context
+          extensions:
+          - source: ../packages/skill-rsi/examples/interventions/model-memory
+            mode: apply
+          solver:
+            base_url: http://fixed-solver:8000/v1
+            model: YOUR_FIXED_SOLVER_MODEL
+            api_key_env: FIXED_SOLVER_API_KEY
+    weight: 1.0
+    train: true
+    evaluate: true
+trainer:
+  backend: fsdp2
+  nnodes: 1
+  gpus_per_node: 8
+  total_steps: 100
+  mini_batch_size: 16
+  micro_batch_size_per_gpu: 1
+  max_token_len_per_gpu: 16384
+  lr: 1.0e-06
+  fsdp_size: -1
+  ulysses_size: 1
+  param_offload: false
+  optimizer_offload: false
+  save_freq: 20
+  test_freq: 20
+rollout:
+  nnodes: 1
+  gpus_per_node: 4
+  tensor_parallel_size: 2
+  pipeline_parallel_size: 1
+  data_parallel_size: 1
+  expert_parallel_size: 1
+  n: 8
+  temperature: 1.0
+  topk_log_probs: 32
+  max_num_seqs: 32
+  gpu_memory_utilization: 0.8
+async:
+  sync_interval: 1
+  warmup_batches: 1
+  max_version_span: 4
+  stale_strategy: drop
+algorithm:
+  score_centering: true
+  is_threshold: 2.0
+  filter_groups: false
+gateway:
+  count: 2
+  max_concurrent_sessions: 32
+  session_timeout_seconds: 1800
+  trajectory_selection: all
+output_dir: ../runs/skill-rsi-memory-policy-001
+ray_address: null

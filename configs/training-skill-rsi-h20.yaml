@@ -1,0 +1,118 @@
+# Canonical Skill_RSI task source; native Gateway remains the sole training capture.
+# Install both source projects into the same pinned training Python on every Ray node.
+# The frozen suite chooses the execution image/network; this recipe chooses the harness.
+version: 1
+run_id: skill-rsi-qwen3-14b-mixed-001
+runner_fqn: skill_rsi.integrations.uni_agent.run_task
+model:
+  path: Qwen/Qwen3-14B
+  served_name: policy
+  tool_parser: hermes
+data:
+  catalog: ../state/skill-rsi-tasks.sqlite
+  validation: ../state/skill-rsi-eval.jsonl
+  train_batch_size: 16
+  gen_batch_size: 1
+  slots: 8192
+  seed: 42
+  max_prompt_length: 8192
+  max_response_length: 8192
+  harnesses:
+    - name: skill-rsi-react-8
+      agent:
+        name: skill_rsi_harness
+        harness:
+          name: custom
+          id: react-8
+          version: uni-agent@77591814f1412450ed65bfa9c757a2acd576fc08
+          command: [/opt/react/bin/python, /opt/react/runner.py]
+          runtime:
+            image: skill-rsi-react-tool:dev
+            source_path: /opt/react
+            mount_path: /opt/react
+            mode: volume
+            pull_policy: missing
+          args: [--max-steps, '8']
+      weight: 1.0
+      train: true
+      evaluate: true
+    - name: skill-rsi-mini-8
+      agent:
+        name: skill_rsi_harness
+        harness:
+          name: custom
+          id: mini-swe-8
+          version: mini-swe-agent@2.2.8+litellm@1.81.7
+          command: [/opt/mini-swe/bin/python, /opt/mini-swe/runner.py]
+          runtime:
+            image: skill-rsi-mini-swe-tool:dev
+            source_path: /opt/mini-swe
+            mount_path: /opt/mini-swe
+            mode: volume
+            pull_policy: missing
+          args: [--step-limit, '8']
+      weight: 1.0
+      train: true
+      evaluate: true
+    # Budget transfer evaluation; this is not an unseen harness family.
+    - name: skill-rsi-react-16
+      agent:
+        name: skill_rsi_harness
+        harness:
+          name: custom
+          id: react-16
+          version: uni-agent@77591814f1412450ed65bfa9c757a2acd576fc08
+          command: [/opt/react/bin/python, /opt/react/runner.py]
+          runtime:
+            image: skill-rsi-react-tool:dev
+            source_path: /opt/react
+            mount_path: /opt/react
+            mode: volume
+            pull_policy: missing
+          args: [--max-steps, '16']
+      weight: 0.0
+      train: false
+      evaluate: true
+trainer:
+  backend: fsdp2
+  nnodes: 1
+  gpus_per_node: 8
+  total_steps: 100
+  mini_batch_size: 16
+  micro_batch_size_per_gpu: 1
+  max_token_len_per_gpu: 16384
+  lr: 0.000001
+  fsdp_size: -1
+  ulysses_size: 1
+  param_offload: false
+  optimizer_offload: false
+  save_freq: 20
+  test_freq: 20
+rollout:
+  nnodes: 1
+  gpus_per_node: 4
+  tensor_parallel_size: 2
+  pipeline_parallel_size: 1
+  data_parallel_size: 1
+  expert_parallel_size: 1
+  n: 8
+  temperature: 1.0
+  topk_log_probs: 32
+  max_num_seqs: 32
+  gpu_memory_utilization: 0.8
+async:
+  sync_interval: 1
+  warmup_batches: 1
+  max_version_span: 4
+  stale_strategy: drop
+algorithm:
+  score_centering: true
+  is_threshold: 2.0
+  filter_groups: false
+gateway:
+  count: 2
+  max_concurrent_sessions: 32
+  session_timeout_seconds: 1800
+  trajectory_selection: all
+output_dir: ../runs/skill-rsi-qwen3-14b-mixed-001
+ray_address: null

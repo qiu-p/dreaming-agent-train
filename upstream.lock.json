@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {
+      "name": "uni-agent",
+      "repository": "https://github.com/verl-project/uni-agent",
+      "commit": "77591814f1412450ed65bfa9c757a2acd576fc08",
+      "archive_url": "https://codeload.github.com/verl-project/uni-agent/tar.gz/77591814f1412450ed65bfa9c757a2acd576fc08",
+      "sha256": "45e4858ef8f325bd96dcf3c05c56e1ae6c3ecf67929d11621c03c8cb796637e9",
+      "destination": "uni-agent"
+    },
+    {
+      "name": "verl",
+      "repository": "https://github.com/verl-project/verl",
+      "commit": "2bc6ac46043e31855cea194236ff7548c91817c8",
+      "archive_url": "https://codeload.github.com/verl-project/verl/tar.gz/2bc6ac46043e31855cea194236ff7548c91817c8",
+      "sha256": "e67d693e2e34f0a4755cffc9535ef0f6ab946d51b0e519fe70d6916416394a42",
+      "destination": "uni-agent/verl"
+    },
+    {
+      "name": "librarian-agents",
+      "repository": "https://github.com/teresaz05/librarian-agents",
+      "commit": "27c9d86391b5da9c04e88b920076fa3867782bb9",
+      "archive_url": "https://codeload.github.com/teresaz05/librarian-agents/tar.gz/27c9d86391b5da9c04e88b920076fa3867782bb9",
+      "sha256": "d6a3c4baad16d90ba45bbbe9974df837f0dbaef46c697506eb90a934a94ca59f",
+      "destination": "librarian-agents"
+    }
+  ]
+}

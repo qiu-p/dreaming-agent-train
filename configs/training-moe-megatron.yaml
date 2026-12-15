@@ -1,0 +1,73 @@
+# Generic Uni-Agent tasks; task records provide task inputs and the environment.
+# ReAct uses native default tools; set agent.tools to select a different tool set.
+# Scaling template, NOT a capacity claim for any particular MoE checkpoint.
+# Replace model/path and size parallel dimensions for your cluster. Native SC is
+# unsupported by the pinned Megatron engine: it is explicitly disabled here.
+version: 1
+run_id: native-moe-megatron-001
+runner_fqn: uni_agent.framework.task_runner.run_task
+model:
+  path: /models/REPLACE_WITH_SUPPORTED_MOE_CHECKPOINT
+  served_name: policy
+  tool_parser: qwen3_coder
+data:
+  catalog: ../state/tasks.sqlite
+  validation: ../state/eval.jsonl
+  train_batch_size: 32
+  gen_batch_size: 1
+  slots: 16384
+  seed: 42
+  max_prompt_length: 8192
+  max_response_length: 8192
+  harnesses:
+    - name: react-8
+      agent: {name: react, max_steps: 8}
+      weight: 1.0
+      train: true
+      evaluate: true
+    # Budget transfer evaluation; this is not an unseen harness family.
+    - name: react-16
+      agent: {name: react, max_steps: 16}
+      weight: 0.0
+      train: false
+      evaluate: true
+trainer:
+  backend: megatron
+  nnodes: 4
+  gpus_per_node: 8
+  total_steps: 100
+  mini_batch_size: 32
+  micro_batch_size_per_gpu: 1
+  max_token_len_per_gpu: 16384
+  lr: 0.000001
+  parallel: {tensor: 4, pipeline: 2, context: 1, expert: 8, expert_tensor: 1}
+  save_freq: 20
+  test_freq: 20
+rollout:
+  nnodes: 2
+  gpus_per_node: 8
+  tensor_parallel_size: 8
+  pipeline_parallel_size: 1
+  data_parallel_size: 1
+  expert_parallel_size: 8
+  n: 8
+  temperature: 1.0
+  topk_log_probs: 0
+  max_num_seqs: 32
+  gpu_memory_utilization: 0.8
+async:
+  sync_interval: 1
+  warmup_batches: 1
+  max_version_span: 4
+  stale_strategy: drop
+algorithm:
+  score_centering: false
+  is_threshold: 2.0
+  filter_groups: false
+gateway:
+  count: 4
+  max_concurrent_sessions: 64
+  session_timeout_seconds: 1800
+  trajectory_selection: all
+output_dir: ../runs/native-moe-megatron-001
+ray_address: null

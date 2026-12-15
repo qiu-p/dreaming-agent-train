@@ -1,0 +1,7 @@
+[
+  {
+    "id": "project-notes",
+    "instruction": "Read the project notes and create knowledge/overview.md for future teammates. Preserve the current launch date and owner, distinguish superseded decisions, and cite the source filename. Do not modify the source notes.",
+    "public_dir": "public"
+  }
+]

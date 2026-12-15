@@ -1,0 +1,79 @@
+# Generic Uni-Agent tasks; task records provide task inputs and the environment.
+# ReAct uses native default tools; set agent.tools to select a different tool set.
+# Initial H20 recipe. GPU counts are separate pools: 8 learner + 4 rollout GPUs.
+# This is a configuration starting point; capacity and throughput require H20 validation.
+version: 1
+run_id: native-qwen3-14b-h20-sc-001
+runner_fqn: uni_agent.framework.task_runner.run_task
+model:
+  path: Qwen/Qwen3-14B
+  served_name: policy
+  tool_parser: hermes
+data:
+  catalog: ../state/tasks.sqlite
+  validation: ../state/eval.jsonl
+  train_batch_size: 16
+  # Pinned separate_async fetches single prompts for exact stale/failure refills.
+  gen_batch_size: 1
+  # Fixed virtual epoch with refill headroom. Exhaustion raises; append tasks,
+  # not virtual slots. Changing slots requires a new run_id.
+  slots: 8192
+  seed: 42
+  max_prompt_length: 8192
+  max_response_length: 8192
+  harnesses:
+    - name: react-8
+      agent: {name: react, max_steps: 8}
+      weight: 1.0
+      train: true
+      evaluate: true
+    # Budget transfer evaluation; this is not an unseen harness family.
+    - name: react-16
+      agent: {name: react, max_steps: 16}
+      weight: 0.0
+      train: false
+      evaluate: true
+trainer:
+  backend: fsdp2
+  nnodes: 1
+  gpus_per_node: 8
+  total_steps: 100
+  mini_batch_size: 16
+  micro_batch_size_per_gpu: 1
+  max_token_len_per_gpu: 16384
+  lr: 0.000001
+  fsdp_size: -1
+  ulysses_size: 1
+  param_offload: false
+  optimizer_offload: false
+  save_freq: 20
+  test_freq: 20
+rollout:
+  nnodes: 1
+  gpus_per_node: 4
+  tensor_parallel_size: 2
+  pipeline_parallel_size: 1
+  data_parallel_size: 1
+  expert_parallel_size: 1
+  n: 8
+  temperature: 1.0
+  topk_log_probs: 32
+  max_num_seqs: 32
+  gpu_memory_utilization: 0.8
+async:
+  sync_interval: 1
+  warmup_batches: 1
+  max_version_span: 4
+  stale_strategy: drop
+algorithm:
+  score_centering: true
+  # Native token TIS upper clamp; this is not symmetric [0.5, 2] clipping.
+  is_threshold: 2.0
+  filter_groups: false
+gateway:
+  count: 2
+  max_concurrent_sessions: 32
+  session_timeout_seconds: 1800
+  trajectory_selection: all
+output_dir: ../runs/native-qwen3-14b-h20-sc-001
+ray_address: null

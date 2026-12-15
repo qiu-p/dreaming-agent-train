@@ -1,0 +1,14 @@
+{
+  "library-smoke": {
+    "corpus_id": "synthetic-facts-v1",
+    "documents": [
+      {"path": "facts.txt", "content": "Capital: Paris\nRiver: Seine\n"}
+    ],
+    "questions": [
+      {"question": "Capital", "answer": "Paris"},
+      {"question": "River", "answer": "Seine"}
+    ],
+    "executor": {"mode": "extractive"},
+    "evaluation": {"mode": "smoke"}
+  }
+}
