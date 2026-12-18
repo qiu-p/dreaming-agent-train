@@ -1,0 +1,8 @@
+{
+  "model": "deepseek-v4-1-flash-261017",
+  "executor_max_tokens": 2048,
+  "answerer_max_tokens": 1024,
+  "judge_max_tokens": 512,
+  "answer_repeats": 4,
+  "compaction_max_tokens": 1024
+}

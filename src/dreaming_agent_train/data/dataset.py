@@ -41,6 +41,10 @@ class LiveTaskDataset(Dataset):
     """
 
     def __init__(self, data_files, tokenizer, config, processor=None, max_samples=-1):
+        import os
+        if os.getenv("DREAM_AB_DIR"):
+            from dreaming_agent_train.dsw_observe import observe
+            observe(Path(os.environ["DREAM_AB_DIR"]))
         self.tokenizer = tokenizer
         self.processor = processor
         self.config = _plain(config)

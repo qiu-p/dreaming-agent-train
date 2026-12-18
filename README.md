@@ -1,5 +1,7 @@
 # Dreaming Agent Train
 
+**DSW 训练快照**　[部署与验证说明](dsw/README.md)涵盖 LibrarianAgents 的 Pi 30/60 步、ReAct 85 步、配对评测和服务器使用的 verl 补丁。正式运行配置见 [dsw/recipes](dsw/recipes)。
+
 动态任务目录、多 harness 配置、评估与 Uni-Agent/verl 异步训练入口。默认使用普通 Uni-Agent 任务与 agent；需要记忆注入、工具结果修改等宿主干预时，再显式配置 Skill_RSI intervention。
 
 ## 从简单到复杂

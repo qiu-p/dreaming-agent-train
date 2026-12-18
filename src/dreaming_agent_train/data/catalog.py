@@ -188,7 +188,13 @@ class Catalog:
                 raise ValueError("no enabled training tasks in catalogue")
             generation = db.execute("SELECT value FROM metadata WHERE key='generation'").fetchone()[0]
             rng = random.Random(fingerprint([seed, slot, generation, run_config]))
-            record = rng.choices(records, weights=[r.weight for r in records], k=1)[0]
+            if run_id.startswith("builder-ab-"):
+                # Immutable, shuffled order for the paired benchmark. Never resample a corpus.
+                if generation != 1 or slot >= len(records):
+                    raise ValueError("benchmark catalog changed or exhausted")
+                record = sorted(records, key=lambda r: r.task_id)[slot]
+            else:
+                record = rng.choices(records, weights=[r.weight for r in records], k=1)[0]
             harness = rng.choices(selected_harnesses, weights=[h.weight for h in selected_harnesses], k=1)[0]
             row = task_row(record, harness, index=slot)
             audit = {

@@ -1,0 +1,18 @@
+[
+  "actor_rollout_ref.model.lora_rank=32",
+  "actor_rollout_ref.model.lora_alpha=32",
+  "actor_rollout_ref.model.lora.merge=true",
+  "trainer.logger=[console,file]",
+  "actor_rollout_ref.rollout.checkpoint_engine.custom_backend_module=mask_guard",
+  "++actor_rollout_ref.actor.checkpoint.save_lora_only=true",
+  "++data.apply_chat_template_kwargs.enable_thinking=false",
+  "actor_rollout_ref.rollout.enforce_eager=true",
+  "actor_rollout_ref.rollout.max_model_len=16384",
+  "actor_rollout_ref.rollout.max_num_batched_tokens=8192",
+  "trainer.resume_mode=auto",
+  "++ray_kwargs.ray_init.include_dashboard=false",
+  "++ray_kwargs.ray_init.object_store_memory=8589934592",
+  "++ray_kwargs.ray_init.num_cpus=32",
+  "++actor_rollout_ref.rollout.engine_kwargs.vllm.max_logprobs=40",
+  "actor_rollout_ref.rollout.agent.num_workers=2"
+]

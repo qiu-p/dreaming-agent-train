@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';script-src 'unsafe-inline'">
+<title>Builder 实验观察看板</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f9;color:#192638;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}header{background:#132538;color:white}header div,main{max-width:1280px;margin:auto;padding:22px 30px}header div,.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}h1{font-size:20px;margin:0}header span{color:#b8cedd}small,.sub{font-size:12px;color:#596d81}h2{font-size:16px;margin:0 0 12px}h3{font-size:14px;margin:12px 0 4px}section,.metric{background:white;border:1px solid #dce3eb;border-radius:11px;padding:17px;min-width:0}main{display:grid;gap:16px}.top,.tracks,.panels{display:grid;gap:12px;grid-template-columns:repeat(4,minmax(0,1fr))}.panels{grid-template-columns:5fr 7fr}button,select{background:white;border:1px solid #dce3eb;border-radius:7px;padding:8px 12px;color:inherit;font:inherit;cursor:pointer;max-width:100%}button:hover,select:hover{border-color:#427cb4}button.on{background:#eaf3ff;border-color:#2267ad;color:#154b87}button:focus-visible,select:focus-visible{outline:3px solid #67b2ee}b{font-weight:620}.metric div{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:6px}.metric strong{font-size:19px;font-variant-numeric:tabular-nums}.blue{color:#2465a6}.teal{color:#057668}.tracks button{text-align:left}.tracks span{display:block;font-size:12px}.tabs{display:flex;gap:6px;flex-wrap:wrap}.scroll{max-height:440px;overflow:auto}.tree button{display:block;max-width:100%;font-size:13px;text-align:left;overflow-wrap:anywhere;border:1px solid transparent}.tree .on{border-color:#4384b3}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.65 ui-monospace,Consolas,monospace;margin:5px 0}details{border-bottom:1px solid #e5eaf1;padding:7px 1px}summary{cursor:pointer}summary span{display:inline-block;width:95px;color:#166b76}details small{float:right}.bad{color:#b34020}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{font-size:13px;text-align:left;padding:8px;border-bottom:1px solid #e5eaf1;white-space:nowrap}th{color:#526679}td button{padding:2px 9px}#detail{overflow-wrap:anywhere}.chips{display:flex;flex-wrap:wrap;gap:5px;margin:9px 0}.chips span{background:#eef2f6;padding:4px 8px;border-radius:5px;font-size:12px}.bar{height:5px;background:#e6edf3;display:block;border-radius:5px;overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;background:currentColor}footer{color:#5d7083;font-size:12px}
+@media(max-width:800px){header div,main{padding:14px}.top,.tracks{grid-template-columns:repeat(2,minmax(0,1fr))}.panels{grid-template-columns:minmax(0,1fr)}.metric,.tracks button{padding:10px}.metric strong{font-size:16px}.metric div{gap:4px}.metric span{font-size:12px}}
+</style><header><div><h1>Builder 实验观察看板</h1><span>Qwen3-14B　/　DSW · 2 × H20　/　Step 1</span></div></header>
+<main><div id="cards" class="top"></div><section><h2>运行指标</h2><div class="scroll" id="runtime"></div><div class="sub">计时从训练进程启动到退出。框架 step 包含采样等待、训练和保存。两组使用同一批题包，奖励来自本步更新前的生成结果。</div></section>
+<section><h2>单步耗时分解</h2><div id="times"></div></section>
+<section><div class="row"><h2>题包与轨迹</h2><div class="tabs"><button id="a">Async</button><button id="s">Sync</button><select id="qid" aria-label="题包"></select></div></div><div class="tracks" id="tracks"></div><div id="hints" class="chips"></div></section>
+<div class="panels"><section><h2>工作区文件树</h2><div class="scroll tree" id="tree"></div></section><section><h2>文件内容与来源</h2><div class="scroll" id="detail"></div></section></div>
+<section><h2>Builder 操作记录</h2><div id="ops" class="scroll"></div></section>
+<footer>仅展示本步实际入选的 32 条轨迹。未完成轨迹保留原始评分，训练时屏蔽。空工作区跳过回答。文件正文由 Executor 生成，可能存在截断。看板不含隐藏题目、标准答案和原文正文。</footer></main>
+<script>
+const D=__DATA__,V=__VIEW__,A=D.separate_async,S=D.sync,$=id=>document.getElementById(id),esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+let mode=A,idx=0;
+const dur=n=>Number.isFinite(n)?Math.floor(n/60)+'分'+String(Math.floor(n%60)).padStart(2,'0')+'秒':'—',num=n=>Number.isFinite(n)?Number(n.toFixed(3)):'—';
+$('cards').innerHTML=[['端到端耗时',r=>dur(r.wall_seconds)],['框架单步',r=>dur(r.metrics['timing_s/step'])],['原始平均奖励',r=>num(r.average_reward)],['有奖励差异的题包',r=>r.variable_groups+' / 8']].map(([k,f])=>'<div class="metric"><small>'+k+'</small>'+[A,S].map(r=>'<div class="'+(r===A?'blue':'teal')+'"><span>'+(r===A?'Async':'Sync')+'</span><strong>'+f(r)+'</strong></div>').join('')+'</div>').join('');
+const gpu=(r,k)=>Object.values(r.gpu).map(x=>num(x[k]/(k==='peak_MiB'?1024:1))).join(' / ');
+$('runtime').innerHTML='<table><thead><tr>'+['模式','提交题包','正常结束','空工作区','实际回答','历史压缩','训练片段','优化器更新','峰值显存 GiB','平均 GPU 利用率 %','梯度范数'].map(k=>'<th>'+k+'</th>').join('')+'</tr></thead><tbody>'+[A,S].map(r=>'<tr>'+[r===A?'Async':'Sync',r.submitted_groups,r.counts.finished+' / 32',r.empty_workspaces,r.counts.reader_repeats,r.counts.compact||0,r.verified[0].segments,r.verified[0].optim_steps[0],gpu(r,'peak_MiB'),gpu(r,'avg_util_pct'),num(r.metrics['actor/grad_norm'])].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+const stages=[['gen','采样等待','#3c7cbb'],['update_actor','模型训练','#15847c'],['save_checkpoint','保存','#9e7734'],['update_weights','同步权重','#8a78b1']];
+$('times').innerHTML=[A,S].map(r=>'<h3>'+(r===A?'Async':'Sync')+'</h3><div style="display:flex;height:14px;border-radius:4px;background:#eef2f6;overflow:hidden">'+stages.map(([k,t,c])=>'<div style="background:'+c+';width:'+100*r.metrics['timing_s/'+k]/Math.max(A.metrics['timing_s/step'],S.metrics['timing_s/step'])+'%"></div>').join('')+'</div><div class="chips">'+stages.map(([k,t,c])=>'<span style="border-left:3px solid '+c+'">'+t+' '+num(r.metrics['timing_s/'+k])+' 秒</span>').join('')+'</div>').join('');
+$('qid').innerHTML=A.qids.map(q=>'<option value="'+esc(q)+'">题包 '+esc(q)+'</option>').join('');
+function show(){
+ $('a').classList.toggle('on',mode===A);$('s').classList.toggle('on',mode===S);
+ const list=mode.episodes.filter(e=>e.qid===$('qid').value),e=list[idx],view=V[e.episode];
+ $('tracks').innerHTML=list.map((t,i)=>'<button class="'+(i===idx?'on':'')+'"><b>轨迹 '+(i+1)+'　奖励 '+num(t.reward)+'</b><span>'+t.turns+' 轮 · '+t.files+' 个文件 · '+(t.finished?'已结束':'未完成')+'</span><em class="bar"><i style="width:'+t.reward*100+'%"></i></em></button>').join('');
+ Array.from($('tracks').children).forEach((b,i)=>b.onclick=()=>{idx=i;show()});
+ $('hints').innerHTML=['原文 '+view.source_count+' 篇','整理 '+e.builder_s+' 秒','评分 '+e.grading_s+' 秒','历史压缩 '+e.compactions+' 次','工具报错 '+e.tool_errors+' 次'].map(v=>'<span>'+v+'</span>').join('');
+ const files=view.files,byId=new Map(files.map(f=>[f.node_id,f])),seen=new Set(),tree=$('tree');
+ tree.replaceChildren();$('detail').textContent='这条轨迹没有生成文件。';
+ function add(f,depth){
+  if(seen.has(f.node_id))return;seen.add(f.node_id);
+  const b=document.createElement('button');b.style.paddingLeft=(6+Math.min(6,depth)*16)+'px';b.textContent=(f.active?'':'[已删除] ')+(f.kind==='merge'?'▾ ':'· ')+f.title;tree.appendChild(b);
+  b.onclick=()=>{Array.from(tree.children).forEach(x=>x.classList.toggle('on',x===b));$('detail').innerHTML='<b>'+esc(f.title)+'</b><div class="sub">'+esc(f.node_id)+' · 第 '+f.created_round+' 次文件操作</div><h3>直接来源</h3><pre>'+esc([...(f.direct_raw_doc_paths||[]),...(f.direct_synthetic_ids||[])].join('\n')||'—')+'</pre><h3>正文</h3><pre>'+esc(f.content)+'</pre>';$('detail').scrollTop=0};
+  files.filter(x=>x.parent_id===f.node_id).forEach(x=>add(x,depth+1));
+ }
+ files.filter(f=>!byId.has(f.parent_id)).forEach(f=>add(f,0));files.forEach(f=>add(f,0));
+ if(tree.firstChild)tree.firstChild.click();else tree.textContent='空工作区';tree.scrollTop=0;
+ $('ops').innerHTML=view.actions.map(([op,args,s,err],i)=>'<details><summary><small>'+s+' s</small><span>'+String(i+1).padStart(2,'0')+' · '+esc(op)+'</span>'+esc(args.title||args.path||args.reason||'')+(err?' <b class="bad">工具报错</b>':'')+'</summary><pre>'+esc(JSON.stringify(args,null,2))+'</pre><div class="bad">'+esc(err)+'</div></details>').join('')||'没有工具操作';$('ops').scrollTop=0;
+}
+$('a').onclick=()=>{mode=A;show()};$('s').onclick=()=>{mode=S;show()};$('qid').onchange=()=>{idx=0;show()};show();
+</script></html>

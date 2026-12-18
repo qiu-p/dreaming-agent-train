@@ -11,3 +11,8 @@ runs/
 state/
 *.sqlite*
 .env
+node_modules/
+ark.key
+*.pem
+*.safetensors
+model_verified.json

@@ -21,7 +21,8 @@ import yaml
 
 RUNNER_FQN = "uni_agent.framework.task_runner.run_task"
 SKILL_RSI_RUNNER_FQN = "skill_rsi.integrations.uni_agent.run_task"
-ALLOWED_RUNNERS = frozenset({RUNNER_FQN, SKILL_RSI_RUNNER_FQN})
+DSW_RUNNER = "dreaming_agent_train.dsw_runner.run_task"
+ALLOWED_RUNNERS = frozenset({RUNNER_FQN, SKILL_RSI_RUNNER_FQN, DSW_RUNNER})
 POSTPROCESSOR_FQN = "dreaming_agent_train.trajectory.validate_trajectories"
 FRAMEWORK_FQN = "uni_agent.framework.entry.AgentFrameworkRolloutAdapter"
 
@@ -79,6 +80,8 @@ def validate_recipe(recipe: dict[str, Any]) -> None:
             "harnesses",
         },
         "trainer": {
+            "mode",
+            "val_before_train",
             "backend",
             "nnodes",
             "gpus_per_node",
@@ -182,7 +185,12 @@ def validate_recipe(recipe: dict[str, Any]) -> None:
         raise ValueError("train_batch_size must equal sync_interval * mini_batch_size")
     if data["train_batch_size"] % data["gen_batch_size"]:
         raise ValueError("train_batch_size must be divisible by gen_batch_size")
-    if data["gen_batch_size"] != 1:
+    mode = trainer.get("mode", "separate_async")
+    if mode not in {"sync", "separate_async"}:
+        raise ValueError("unsupported mode")
+    if mode == "sync" and (async_cfg["sync_interval"] != 1 or async_cfg["warmup_batches"] != 0):
+        raise ValueError("sync requires one update and no speculative warmup")
+    if mode != "sync" and data["gen_batch_size"] != 1:
         raise ValueError("pinned separate_async requires gen_batch_size=1 for exact prompt refills")
     if data["slots"] < math.ceil(
         (trainer["total_steps"] + async_cfg["warmup_batches"]) * data["train_batch_size"]
@@ -304,7 +312,7 @@ def build_overrides(recipe: dict[str, Any]) -> list[str]:
     }
     values = {
         "model_engine": "megatron" if backend == "megatron" else "dp",
-        "actor_rollout_ref.hybrid_engine": False,
+        "actor_rollout_ref.hybrid_engine": trainer.get("mode") == "sync",
         "actor_rollout_ref.model.path": model["path"],
         "actor_rollout_ref.model.trust_remote_code": False,
         "actor_rollout_ref.model.enable_gradient_checkpointing": True,
@@ -368,7 +376,7 @@ def build_overrides(recipe: dict[str, Any]) -> list[str]:
             "harnesses": copy.deepcopy(data["harnesses"]),
         },
         "trainer.use_v1": True,
-        "trainer.v1.trainer_mode": "separate_async",
+        "trainer.v1.trainer_mode": trainer.get("mode", "separate_async"),
         "trainer.v1.separate_async.parameter_sync_step": async_cfg["sync_interval"],
         "trainer.v1.separate_async.num_warmup_batches": async_cfg["warmup_batches"],
         "trainer.v1.sampler.max_off_policy_threshold": async_cfg["max_version_span"],
@@ -383,7 +391,7 @@ def build_overrides(recipe: dict[str, Any]) -> list[str]:
         "trainer.default_local_dir": recipe["output_dir"],
         "trainer.save_freq": trainer.get("save_freq", 20),
         "trainer.test_freq": trainer.get("test_freq", 20),
-        "trainer.val_before_train": True,
+        "trainer.val_before_train": trainer.get("val_before_train", True),
         "transfer_queue.enable": True,
         # Existing Ray clusters may use a different Python by default. Install
         # this interpreter and the editable source paths identically on every node.
@@ -476,15 +484,18 @@ def _verify_training_sources(upstream_dir: Path) -> None:
 
 def _validate_composed(config, omega_conf) -> None:
     """Prevent arbitrary trailing overrides from bypassing the integration contract."""
+    mode = config.trainer.v1.trainer_mode
+    if mode not in ("sync", "separate_async"):
+        raise ValueError("unsupported mode")
     required = {
         "trainer.use_v1": True,
-        "trainer.v1.trainer_mode": "separate_async",
+        "trainer.v1.trainer_mode": mode,
         "trainer.total_epochs": 1,
-        "actor_rollout_ref.hybrid_engine": False,
+        "actor_rollout_ref.hybrid_engine": mode == "sync",
         "transfer_queue.enable": True,
         "data.shuffle": False,
         "data.dataloader_num_workers": 0,
-        "data.gen_batch_size": 1,
+        "data.gen_batch_size": config.data.train_batch_size if mode == "sync" else 1,
         "data.custom_cls.path": "pkg://dreaming_agent_train.data.dataset",
         "data.custom_cls.name": "LiveTaskDataset",
         "actor_rollout_ref.rollout.agent.agent_loop_manager_class": FRAMEWORK_FQN,
