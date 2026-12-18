@@ -1,6 +1,8 @@
 # Dreaming Agent Train
 
-动态任务目录、多 harness 配置、评估与 Uni-Agent/verl 异步训练入口。默认使用普通 Uni-Agent 任务与 agent；需要记忆注入、工具结果修改等宿主干预时，再显式配置 Skill_RSI intervention。
+动态任务目录、多 harness 配置、配对评估与 Uni-Agent/verl 同步和异步训练入口。默认使用普通 Uni-Agent 任务与 agent。需要记忆注入、工具结果修改等宿主干预时，再显式配置 Skill_RSI intervention。
+
+**运行 Pi 或 ReAct 的 Librarian 训练**可以从[通用训练接入指南](docs/agent-training-integration.md)开始。四份[实验配方](configs/experiments/librarian/)覆盖单步验证、Pi 30 步、Pi 续训到 60 步和 ReAct 85 步。模型通过六个结构化工具操作知识库，工具在任务 Docker 容器内运行，私有评分在容器外执行。
 
 ## 从简单到复杂
 
@@ -10,11 +12,8 @@
 
 根 `src/dreaming_agent_train` 只负责通用数据、训练配置和评估，不再保存第二份 Librarian 业务实现，也不另写 agent loop、learner 或 rollout queue。
 
-- [任务插件与运行时](packages/skill-rsi/doc/user/08_任务插件与运行时.md)
+- [Skill_RSI 使用文档](packages/skill-rsi/doc/user/)的第 07 至 10 篇分别介绍 Uni-Agent 任务桥接、任务插件与运行时、独立 Harness 工具镜像、可选宿主干预与策略训练。
 - [Librarian 数据准备与独立 grader](packages/skill-rsi/examples/librarian/README.md)
-- [Uni-Agent 任务桥接](packages/skill-rsi/doc/user/07_UniAgent任务桥接.md)
-- [任务镜像与 harness 工具镜像](packages/skill-rsi/doc/user/09_独立Harness工具镜像.md)
-- [可选宿主干预与策略训练](packages/skill-rsi/doc/user/10_可选宿主干预与策略训练.md)
 - [实际验证记录](VALIDATION.md)
 
 ## 通用开发与训练入口
@@ -33,7 +32,7 @@ bash scripts/setup-cpu.sh
 任务 JSONL 每行是 `task_id/revision/split/weight/enabled/task`，`task` 是对应已注册任务的 Uni-Agent TaskConfig。
 根包的 Skill_RSI 依赖在可选 `tasks` extra 中；开发安装脚本显式安装本地插件，便于验证 Librarian 示例，安装本身不启用宿主干预。
 
-普通任务使用 `uni_agent.framework.task_runner.run_task`；冻结 suite 使用 `skill_rsi.integrations.uni_agent.run_task`。
+普通任务模板通过 `dreaming_agent_train.integrations.uni_agent.run_task` 调用原生 Uni-Agent runner，并核对训练和验证集标记。冻结 suite 使用 `skill_rsi.integrations.uni_agent.run_task`。已自行提供 `dreaming_split` 的旧任务可继续直接使用原生 runner。
 一个训练配方选择一种 runner 与匹配的 harness 类型；不能把不兼容的 native agent 和 suite carrier 混到同一训练配方。
 同一类型内可按权重混合多个 harness，且每个 GRPO prompt group 内保持同一个 task/harness。
 
@@ -64,7 +63,7 @@ bash packages/skill-rsi/examples/librarian/build-split-images.sh
 .venv/bin/dream-train train --config configs/training-skill-rsi-h20.yaml --dry-run
 ```
 
-独立任务镜像为 `skill-rsi-librarian-task:dev`；Mini SWE 与 ReAct 分别使用可复用的工具镜像。
+独立任务镜像为 `skill-rsi-librarian-task:dev`。Mini SWE、ReAct 与 Pi 各自使用独立的工具镜像。保留 CLI 模式，结构化工具模式支持 Pi 和 ReAct。
 ReAct wrapper 只调用上游原生 ReAct loop，Mini wrapper 只调用上游 Mini SWE loop，两者共用同一 Librarian 任务与 grader。
 harness 在任务容器里执行，工具目录只读挂载；系统架构、基础系统依赖须兼容。默认 `volume` 为每次执行建立独立临时卷，也可选择 Docker 原生 `image` 挂载。
 
@@ -101,17 +100,17 @@ runtime_python="$PWD/vendor/uni-agent/.venv/bin/python"
 Librarian 任务改选 `configs/training-skill-rsi-h20.yaml`，先完成前述镜像、train/eval suite、catalog 与评估计划准备。
 GPU 安装另建 `.venv-librarian`，其路径通过 benchmark 的 `grader_python` 指定；评分依赖与 learner 分离。
 
-配置以 Qwen3-14B 为可替换示例，不代表最新型号。初始为 8 learner GPU + 4 rollout GPU，两个池相加；按实际卡数修改节点数、TP、batch 与 token budget。
+配置以 Qwen3-14B 为可替换示例。通用 H20 异步模板初始为 8 learner GPU 加 4 rollout GPU，两个池相加。Librarian 同步实验模板由 learner 和 rollout 共用两张卡。按实际卡数修改节点数、TP、batch 与 token budget。
 Megatron 模板提供 TP/PP/CP/EP 配置，但几百 B 模型的显存、通信和吞吐必须在目标集群验证，不能只改模型名。
 
 上游固定到 `upstream.lock.json` 的 commit 和归档 SHA256，安装器拒绝覆盖未知 vendor 内容。
 GPU 依赖遵守上游 uv lock；当前 FSDP2 支持原生 score centering，固定版本的 Megatron 不支持，模板明确关闭。
-训练沿用原生 separate_async、TransferQueue、权重同步、版本滞后处理及 REINFORCE/TIS；不声称实现完整 IMPALA/V-trace、success offset 或 loss normalization floor。
+训练沿用原生 sync 或 separate_async、TransferQueue、权重同步、版本滞后处理及 REINFORCE/TIS。开启空批次检查或 rollout 观测的配方需要先[安装与锁定版本匹配的补丁](docs/agent-training-integration.md#准备运行环境)。
 原始 token IDs、logprobs、loss mask、policy version 和 top-k 由 Gateway 捕获，不从日志文本重新 tokenize。
 
 ## 动态数据、恢复与评估
 
-运行中再次执行 `import-tasks` 即可新增任务版本。已预取或进入 draw journal 的槽保持原样，后续槽读取最新任务；停用任务使用更高 revision 和 `enabled: false`。
+默认 `weighted_random` 运行中可再次执行 `import-tasks` 新增任务版本。已预取或进入 draw journal 的槽保持原样，后续槽读取最新任务。停用任务使用更高 revision 和 `enabled: false`。`sequential` 和 `fixed_order` 会锁定训练集，重复实验请保留同一份任务及顺序。
 `data.slots` 是固定虚拟 epoch 长度，要覆盖 warmup、训练和 stale/refill 消耗；耗尽会报错，不会悄悄重放。
 修改采样混合、扩充槽位或更换任务/策略身份时使用新 `run_id`。
 
