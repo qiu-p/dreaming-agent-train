@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from .bootstrap import verify_sources
+from .integrations.verl import patch_status
 
 
 def diagnose(project: Path) -> dict:
@@ -30,6 +31,10 @@ def diagnose(project: Path) -> dict:
         "docker": None,
         "gpus": None,
     }
+    try:
+        result["verl_integration"] = patch_status(project / "vendor/uni-agent")
+    except (OSError, ValueError) as exc:
+        result["verl_integration"] = {"status": "unavailable", "reason": str(exc)}
     for key, command in (
         ("docker", ["docker", "info", "--format", "{{.ServerVersion}}"]),
         ("gpus", ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"]),

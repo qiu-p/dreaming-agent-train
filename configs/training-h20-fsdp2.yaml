@@ -4,7 +4,7 @@
 # This is a configuration starting point; capacity and throughput require H20 validation.
 version: 1
 run_id: native-qwen3-14b-h20-sc-001
-runner_fqn: uni_agent.framework.task_runner.run_task
+runner_fqn: dreaming_agent_train.integrations.uni_agent.run_task
 model:
   path: Qwen/Qwen3-14B
   served_name: policy

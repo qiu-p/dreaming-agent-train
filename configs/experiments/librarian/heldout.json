@@ -1,0 +1,10 @@
+{
+  "benchmark": {
+    "kind": "librarian",
+    "manifest": "../../../state/librarian/inputs/eval/tasks.json",
+    "private_manifest": "../../../state/librarian/inputs/eval/private/tasks.json",
+    "grader_python": "../../../.venv-librarian/bin/python",
+    "image": "skill-rsi-librarian-task:dev",
+    "network": "bridge"
+  }
+}

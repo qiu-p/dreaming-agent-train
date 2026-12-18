@@ -1,0 +1,24 @@
+# Use immutable, deployment-specific checkpoint IDs before running.
+plan: ../../../state/librarian/pi-30/validation.jsonl
+output: ../../../runs/librarian/paired
+seed_namespace: heldout50
+repeats: 4
+concurrency: 8
+grading_concurrency: 4
+models:
+  - id: base
+    checkpoint_id: qwen3-14b-base
+    base_url: http://127.0.0.1:8200/v1
+    model_name: policy
+  - id: pi-30
+    checkpoint_id: librarian-pi-30@global_step_30
+    base_url: http://127.0.0.1:8201/v1
+    model_name: policy
+  - id: pi-60
+    checkpoint_id: librarian-pi-30@global_step_60
+    base_url: http://127.0.0.1:8202/v1
+    model_name: policy
+  - id: react-85
+    checkpoint_id: librarian-react-85@global_step_85
+    base_url: http://127.0.0.1:8203/v1
+    model_name: policy

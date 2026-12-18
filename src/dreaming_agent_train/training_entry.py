@@ -55,11 +55,17 @@ def main(argv=None) -> None:
     upstream = args.upstream_dir.expanduser().resolve()
     from hydra import compose, initialize_config_dir
 
+    from .integrations.verl import require_integration
     from .training import _verify_training_sources
 
     _verify_training_sources(upstream)
     with initialize_config_dir(config_dir=str(upstream / "verl/verl/trainer/config"), version_base=None):
         config = compose(config_name="ppo_trainer", overrides=overrides)
+    require_integration(config, upstream)
+    if config.trainer.resume_mode == "resume_path":
+        from .observers.checkpoint import verify_resume
+
+        verify_resume(config, restore=True)
     run_native(config)
 
 

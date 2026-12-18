@@ -1,0 +1,29 @@
+{
+  "executor": {
+    "mode": "model",
+    "backend": "vllm",
+    "base_url": "http://127.0.0.1:8101/v1",
+    "model": "fixed-writer",
+    "max_source_chars": 16000,
+    "max_output_tokens": 2048
+  },
+  "evaluation": {
+    "mode": "model",
+    "answerer": {
+      "backend": "vllm",
+      "base_url": "http://127.0.0.1:8102/v1",
+      "model": "fixed-answerer",
+      "max_output_tokens": 1024
+    },
+    "judge": {
+      "backend": "vllm",
+      "base_url": "http://127.0.0.1:8103/v1",
+      "model": "fixed-judge",
+      "max_output_tokens": 512
+    },
+    "reward_mode": "hybrid",
+    "repeats": 4,
+    "max_turns": 32,
+    "timeout_seconds": 3600
+  }
+}

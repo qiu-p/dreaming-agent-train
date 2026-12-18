@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .models import HarnessSpec, TaskRecord, canonical_json, fingerprint, normalize_harnesses, task_row
+from .sampling import SamplingPlan
 
 
 class Catalog:
@@ -148,6 +149,7 @@ class Catalog:
         slots: int,
         harnesses: list[HarnessSpec],
         split: str = "train",
+        sampling: SamplingPlan | dict | None = None,
     ) -> dict:
         """First read allocates a slot atomically. Retries/resumes return its exact original row.
 
@@ -164,16 +166,19 @@ class Catalog:
         if not selected_harnesses:
             raise ValueError("at least one training harness is required")
         namespace = f"{run_id}:{split}"
-        run_config = canonical_json(
-            {
-                "seed": seed,
-                "slots": slots,
-                "split": split,
-                "harnesses": [h.model_dump() for h in selected_harnesses],
-            }
-        )
+        plan = sampling if isinstance(sampling, SamplingPlan) else SamplingPlan.load(sampling)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            records = self._latest(db, split, True) if plan.strategy != "weighted_random" else []
+            run_config = canonical_json(
+                {
+                    "seed": seed,
+                    "slots": slots,
+                    "split": split,
+                    "harnesses": [h.model_dump() for h in selected_harnesses],
+                    **plan.identity(records, slots),
+                }
+            )
             old = db.execute("SELECT config FROM runs WHERE namespace=?", (namespace,)).fetchone()
             if old and old[0] != run_config:
                 raise ValueError("run_id already has a different sampling configuration; use a new run_id")
@@ -183,12 +188,12 @@ class Catalog:
             ).fetchone()
             if previous:
                 return json.loads(previous[0])
-            records = self._latest(db, split, True)
+            records = records or self._latest(db, split, True)
             if not records:
                 raise ValueError("no enabled training tasks in catalogue")
             generation = db.execute("SELECT value FROM metadata WHERE key='generation'").fetchone()[0]
             rng = random.Random(fingerprint([seed, slot, generation, run_config]))
-            record = rng.choices(records, weights=[r.weight for r in records], k=1)[0]
+            record = plan.select(records, slot, rng)
             harness = rng.choices(selected_harnesses, weights=[h.weight for h in selected_harnesses], k=1)[0]
             row = task_row(record, harness, index=slot)
             audit = {

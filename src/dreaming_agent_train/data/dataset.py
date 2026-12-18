@@ -21,6 +21,7 @@ from torch.utils.data import Dataset
 
 from .catalog import Catalog
 from .models import normalize_harnesses, reject_credentials
+from .sampling import SamplingPlan
 
 
 def _plain(value: Any) -> Any:
@@ -80,6 +81,9 @@ class LiveTaskDataset(Dataset):
             if not any(h.train for h in self.harnesses):
                 raise ValueError("the live dataset needs at least one training harness")
             self.catalog = Catalog(path)
+            self.sampling = SamplingPlan.load(options.get("sampling"))
+            if self.sampling.strategy != "weighted_random":
+                self.sampling.identity(self.catalog.list_latest("train"), self.slots)
         else:
             self.rows = []
             for path in self.data_files:
@@ -117,7 +121,8 @@ class LiveTaskDataset(Dataset):
                     "under a new run_id instead of recycling allocated slots"
                 )
             row = self.catalog.sample_slot(
-                run_id=self.run_id, slot=item, seed=self.seed, slots=self.slots, harnesses=self.harnesses
+                run_id=self.run_id, slot=item, seed=self.seed, slots=self.slots, harnesses=self.harnesses,
+                sampling=self.sampling,
             )
             self._completed_live_pass = item == len(self) - 1
         else:

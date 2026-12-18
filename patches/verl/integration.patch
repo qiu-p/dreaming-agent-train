@@ -1,0 +1,55 @@
+--- a/verl/trainer/ppo/v1/trainer_base.py
++++ b/verl/trainer/ppo/v1/trainer_base.py
+@@ -418,4 +418,8 @@
+         self.agent_loop_manager = agent_loop_manager
+ 
++        if self.config.data.get("dreaming", {}).get("observers", {}).get("rollout", {}).get("enabled"):
++            from dreaming_agent_train.observers.rollout import install
++            install(self)
++
+         # initialize SkipManager for V1 rollout skip support
+         SkipManager.init(self.config)
+@@ -1853,4 +1857,5 @@
+             "distillation_only": distillation_only,
+             "score_centering": score_centering,
++            "dreaming_guard_empty": self.config.data.get("dreaming", {}).get("guard_empty_batches", False),
+             "global_batch_size": ppo_mini_batch_size,
+             "mini_batch_size": ppo_mini_batch_size,
+--- a/verl/workers/engine_workers.py
++++ b/verl/workers/engine_workers.py
+@@ -288,4 +288,12 @@
+             total_num_iterations = data.shape[0] // mini_batch_size_per_gpu * epochs
+ 
++            guard = tu.get(data, "dreaming_guard_empty", False)
++            if guard:
++                from dreaming_agent_train.integrations.verl import aggregate_metrics, valid_batches
++                from verl.utils.device import get_device_id
++
++                dataloader, skipped = valid_batches(dataloader, self.engine.get_data_parallel_group(), get_device_id())
++                total_num_iterations = len(dataloader)
++
+             for batch_idx, mini_batch_td in enumerate(dataloader):
+                 maybe_fix_3d_position_ids(mini_batch_td)
+@@ -329,9 +337,11 @@
+                         if isinstance(val, list):
+                             output[key] = (
+-                                Metric.aggregate_dp(val)
++                                (aggregate_metrics(val) if guard else Metric.aggregate_dp(val))
+                                 if isinstance(val[0], Metric)
+                                 else list(chain.from_iterable(val))
+                             )
+                     append_to_dict(metrics, output)
++                if guard:
++                    metrics["skipped_empty_batches"] = [skipped]
+ 
+                 output = tu.get_tensordict(tensor_dict={}, non_tensor_dict={"metrics": metrics}).cpu()
+--- a/verl/trainer/ppo/score_centering.py
++++ b/verl/trainer/ppo/score_centering.py
+@@ -288,3 +288,7 @@
+             "score_centering micro-batch flag (supported by the v1 trainer only)."
+         )
++    from verl.utils import tensordict_utils as tu
++    if tu.get(data, "dreaming_guard_empty", False):
++        from dreaming_agent_train.integrations.verl import guarded_loss
++        return guarded_loss(ppo_loss, config, model_output, data, dp_group)
+     return ppo_loss(config, model_output, data, dp_group)

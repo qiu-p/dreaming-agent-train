@@ -1,0 +1,115 @@
+# One synchronous GRPO update consumes 8 prompts with 4 sessions per prompt.
+version: 1
+run_id: librarian-pi-30
+runner_fqn: skill_rsi.integrations.uni_agent.run_task
+model:
+  path: Qwen/Qwen3-14B
+  served_name: policy
+  tool_parser: hermes
+  enable_thinking: false
+  lora: {enabled: true, rank: 32, alpha: 32, merge: true, save_lora_only: true}
+data:
+  catalog: ../../../state/librarian/pi-30/tasks.sqlite
+  validation: ../../../state/librarian/pi-30/validation.jsonl
+  sampling:
+    strategy: fixed_order
+    order_file: ../../../state/librarian/inputs/order.json
+  train_batch_size: 8
+  gen_batch_size: 8
+  slots: 680
+  seed: 42
+  max_prompt_length: 4096
+  max_response_length: 12288
+  harnesses:
+    - name: pi
+      train: true
+      evaluate: true
+      weight: 1
+      agent:
+        name: skill_rsi_harness
+        harness:
+          name: custom
+          id: pi
+          version: pi-sdk@1.10.0+task-tools-v1
+          command: [/usr/local/bin/python, /opt/pi/runner.py]
+          args: [--max-steps, '32', --max-tokens, '1024', --action-timeout, '180']
+          task_tools: true
+          runtime:
+            image: skill-rsi-pi-tool:dev
+            source_path: /opt/pi
+            mount_path: /opt/pi
+            mode: volume
+            pull_policy: never
+          compaction:
+            base_url: http://127.0.0.1:8101/v1
+            model: fixed-writer
+            token_threshold: 6000
+            char_threshold: 21000
+            max_tokens: 1024
+    - name: react
+      train: false
+      evaluate: true
+      weight: 0
+      agent:
+        name: skill_rsi_harness
+        harness:
+          name: custom
+          id: react
+          version: uni-agent@77591814f1412450ed65bfa9c757a2acd576fc08+task-tools-v1
+          command: [/opt/react/bin/python, /opt/react/runner.py]
+          args: [--max-steps, '32', --max-tokens, '1024', --action-timeout, '180']
+          task_tools: true
+          runtime:
+            image: skill-rsi-react-tool:dev
+            source_path: /opt/react
+            mount_path: /opt/react
+            mode: volume
+            pull_policy: never
+          compaction:
+            base_url: http://127.0.0.1:8101/v1
+            model: fixed-writer
+            token_threshold: 6000
+            char_threshold: 21000
+            max_tokens: 1024
+trainer:
+  mode: sync
+  backend: fsdp2
+  nnodes: 1
+  gpus_per_node: 2
+  total_steps: 30
+  mini_batch_size: 8
+  micro_batch_size_per_gpu: 1
+  max_token_len_per_gpu: 16384
+  lr: 0.00004
+  fsdp_size: -1
+  ulysses_size: 1
+  param_offload: false
+  optimizer_offload: false
+  save_freq: 5
+  test_freq: -1
+  val_before_train: false
+  guard_empty_batches: true
+rollout:
+  nnodes: 1
+  gpus_per_node: 2
+  tensor_parallel_size: 1
+  pipeline_parallel_size: 1
+  data_parallel_size: 1
+  expert_parallel_size: 1
+  n: 4
+  temperature: 1.0
+  topk_log_probs: 32
+  max_num_seqs: 32
+  gpu_memory_utilization: 0.68
+  max_model_len: 16384
+  max_num_batched_tokens: 8192
+  max_logprobs: 40
+  enforce_eager: true
+  num_workers: 2
+async: {sync_interval: 1, warmup_batches: 0, max_version_span: 4, stale_strategy: drop}
+algorithm: {score_centering: true, is_threshold: 2.0, filter_groups: false}
+gateway: {count: 2, max_concurrent_sessions: 32, session_timeout_seconds: 5400, trajectory_selection: all}
+observers:
+  rollout: {enabled: true, verify_groups: true}
+  checkpoint: {backup_catalog: true, verify_files: true}
+output_dir: ../../../runs/librarian/pi-30

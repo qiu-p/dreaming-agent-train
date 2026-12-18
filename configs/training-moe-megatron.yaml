@@ -5,7 +5,7 @@
 # unsupported by the pinned Megatron engine: it is explicitly disabled here.
 version: 1
 run_id: native-moe-megatron-001
-runner_fqn: uni_agent.framework.task_runner.run_task
+runner_fqn: dreaming_agent_train.integrations.uni_agent.run_task
 model:
   path: /models/REPLACE_WITH_SUPPORTED_MOE_CHECKPOINT
   served_name: policy

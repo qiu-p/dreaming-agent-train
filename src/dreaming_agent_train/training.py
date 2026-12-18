@@ -19,10 +19,14 @@ from typing import Any
 
 import yaml
 
+from .data.sampling import normalize_sampling
+
 RUNNER_FQN = "uni_agent.framework.task_runner.run_task"
 SKILL_RSI_RUNNER_FQN = "skill_rsi.integrations.uni_agent.run_task"
-ALLOWED_RUNNERS = frozenset({RUNNER_FQN, SKILL_RSI_RUNNER_FQN})
+NATIVE_DATASET_RUNNER_FQN = "dreaming_agent_train.integrations.uni_agent.run_task"
+ALLOWED_RUNNERS = frozenset({RUNNER_FQN, SKILL_RSI_RUNNER_FQN, NATIVE_DATASET_RUNNER_FQN})
 POSTPROCESSOR_FQN = "dreaming_agent_train.trajectory.validate_trajectories"
+CHECKPOINT_CALLBACK_FQN = "dreaming_agent_train.observers.verl_callback.CatalogCheckpointCallback"
 FRAMEWORK_FQN = "uni_agent.framework.entry.AgentFrameworkRolloutAdapter"
 
 
@@ -38,10 +42,24 @@ def load_recipe(path: str | Path) -> dict[str, Any]:
         if isinstance(value, str) and value:
             candidate = Path(value).expanduser()
             mapping[key] = str((candidate if candidate.is_absolute() else path.parent / candidate).resolve())
-    for entry in recipe.get("data", {}).get("harnesses", []):
+    data = recipe.get("data", {})
+    if "sampling" in data:
+        data["sampling"] = normalize_sampling(data["sampling"], base=path.parent)
+    resume = recipe.get("trainer", {}).get("resume")
+    if (
+        isinstance(resume, dict)
+        and isinstance(resume.get("from_checkpoint"), str)
+        and resume["from_checkpoint"]
+    ):
+        resume["from_checkpoint"] = str(
+            (path.parent / Path(resume["from_checkpoint"]).expanduser()).resolve()
+        )
+    for entry in data.get("harnesses", []):
         agent = entry.get("agent", {}) if isinstance(entry, dict) else {}
         harness = agent.get("harness", {})
-        if agent.get("name") == "skill_rsi_harness" and "intervention" in harness:
+        if agent.get("name") == "skill_rsi_harness" and (
+            "intervention" in harness or "task_tools" in harness
+        ):
             from skill_rsi.rollout.harness import normalize_harness
 
             agent["harness"] = normalize_harness(harness, require_version=True, base=path.parent)
@@ -66,7 +84,7 @@ def validate_recipe(recipe: dict[str, Any]) -> None:
         raise ValueError("Ray Client is unsupported: launch on the Ray node that owns the local catalogue")
     required = {"model", "data", "trainer", "rollout", "async", "algorithm", "gateway"}
     sections = {
-        "model": {"path", "served_name", "tool_parser"},
+        "model": {"path", "served_name", "tool_parser", "lora", "enable_thinking"},
         "data": {
             "catalog",
             "validation",
@@ -77,8 +95,13 @@ def validate_recipe(recipe: dict[str, Any]) -> None:
             "max_prompt_length",
             "max_response_length",
             "harnesses",
+            "sampling",
         },
         "trainer": {
+            "mode",
+            "val_before_train",
+            "resume",
+            "guard_empty_batches",
             "backend",
             "nnodes",
             "gpus_per_node",
@@ -107,12 +130,19 @@ def validate_recipe(recipe: dict[str, Any]) -> None:
             "topk_log_probs",
             "max_num_seqs",
             "gpu_memory_utilization",
+            "max_model_len",
+            "max_num_batched_tokens",
+            "enforce_eager",
+            "num_workers",
+            "max_logprobs",
         },
         "async": {"sync_interval", "warmup_batches", "max_version_span", "stale_strategy"},
         "algorithm": {"score_centering", "is_threshold", "filter_groups"},
         "gateway": {"count", "max_concurrent_sessions", "session_timeout_seconds", "trajectory_selection"},
     }
-    unknown = set(recipe) - required - {"version", "run_id", "output_dir", "ray_address", "runner_fqn"}
+    unknown = (
+        set(recipe) - required - {"version", "run_id", "output_dir", "ray_address", "runner_fqn", "observers"}
+    )
     if unknown:
         raise ValueError(f"unknown recipe keys: {sorted(unknown)}")
     for name in required:
@@ -182,8 +212,40 @@ def validate_recipe(recipe: dict[str, Any]) -> None:
         raise ValueError("train_batch_size must equal sync_interval * mini_batch_size")
     if data["train_batch_size"] % data["gen_batch_size"]:
         raise ValueError("train_batch_size must be divisible by gen_batch_size")
-    if data["gen_batch_size"] != 1:
+    normalize_sampling(data.get("sampling"))
+    mode = trainer.get("mode", "separate_async")
+    if mode not in {"sync", "separate_async"}:
+        raise ValueError("trainer.mode must be sync or separate_async")
+    if mode == "sync":
+        if data["gen_batch_size"] != data["train_batch_size"]:
+            raise ValueError("sync requires gen_batch_size == train_batch_size")
+        if async_cfg["sync_interval"] != 1 or async_cfg["warmup_batches"] != 0:
+            raise ValueError("sync requires sync_interval=1 and warmup_batches=0")
+        if any(trainer[key] != rollout[key] for key in ("nnodes", "gpus_per_node")):
+            raise ValueError("sync requires matching trainer and rollout GPU topology")
+    elif data["gen_batch_size"] != 1:
         raise ValueError("pinned separate_async requires gen_batch_size=1 for exact prompt refills")
+    for section, key in (
+        (trainer, "val_before_train"),
+        (trainer, "guard_empty_batches"),
+        (model, "enable_thinking"),
+        (rollout, "enforce_eager"),
+    ):
+        if key in section and type(section[key]) is not bool:
+            raise ValueError(f"{key} must be a boolean")
+    for key in ("save_freq", "test_freq"):
+        if key in trainer and (type(trainer[key]) is not int or trainer[key] < -1):
+            raise ValueError(f"trainer.{key} must be -1 or a nonnegative integer")
+    for key in ("max_model_len", "max_num_batched_tokens", "num_workers", "max_logprobs"):
+        if key in rollout:
+            _positive(rollout[key], f"rollout.{key}")
+    if "max_model_len" in rollout and rollout["max_model_len"] < (
+        data["max_prompt_length"] + data["max_response_length"]
+    ):
+        raise ValueError("max_model_len must accommodate the prompt and response budgets")
+    if "max_logprobs" in rollout and rollout["max_logprobs"] < rollout["topk_log_probs"]:
+        raise ValueError("vLLM max_logprobs must cover topk_log_probs")
+    _validate_extensions(recipe)
     if data["slots"] < math.ceil(
         (trainer["total_steps"] + async_cfg["warmup_batches"]) * data["train_batch_size"]
     ):
@@ -246,13 +308,61 @@ def validate_recipe(recipe: dict[str, Any]) -> None:
     _validate_runner(recipe.get("runner_fqn", RUNNER_FQN), data["harnesses"])
 
 
+def _validate_extensions(recipe: dict) -> None:
+    trainer = recipe["trainer"]
+    lora = recipe["model"].get("lora", {"enabled": False})
+    if not isinstance(lora, dict) or set(lora) - {"enabled", "rank", "alpha", "merge", "save_lora_only"}:
+        raise ValueError("Invalid model.lora configuration")
+    if type(lora.get("enabled")) is not bool or not lora["enabled"] and len(lora) != 1:
+        raise ValueError("model.lora.enabled must explicitly enable LoRA options")
+    if lora["enabled"]:
+        if trainer["backend"] != "fsdp2":
+            raise ValueError("This LoRA recipe targets FSDP2")
+        for key in ("rank", "alpha"):
+            _positive(lora.get(key), f"model.lora.{key}")
+        if any(type(lora.get(key, True)) is not bool for key in ("merge", "save_lora_only")):
+            raise ValueError("LoRA merge and save_lora_only must be booleans")
+    if trainer.get("guard_empty_batches") and not recipe["algorithm"].get("score_centering"):
+        raise ValueError("Empty-batch guard requires score centering")
+    observers = recipe.get("observers", {})
+    allowed = {"rollout": {"enabled", "verify_groups"}, "checkpoint": {"backup_catalog", "verify_files"}}
+    if not isinstance(observers, dict) or set(observers) - set(allowed):
+        raise ValueError("Unknown observers")
+    for key, value in observers.items():
+        if (
+            not isinstance(value, dict)
+            or set(value) - allowed[key]
+            or any(type(v) is not bool for v in value.values())
+        ):
+            raise ValueError(f"Invalid observers.{key} configuration")
+    if observers.get("rollout", {}).get("verify_groups"):
+        if trainer.get("mode") != "sync" or not observers["rollout"].get("enabled"):
+            raise ValueError("verify_groups requires enabled synchronous rollout observation")
+        if recipe["algorithm"].get("filter_groups"):
+            raise ValueError("verify_groups requires unfiltered prompt groups")
+    checkpoint = observers.get("checkpoint", {})
+    if checkpoint.get("verify_files") and not checkpoint.get("backup_catalog"):
+        raise ValueError("verify_files requires backup_catalog")
+    if (checkpoint.get("backup_catalog") or "resume" in trainer) and trainer["backend"] != "fsdp2":
+        raise ValueError("Catalogue checkpoint verification currently supports FSDP2")
+    if "resume" in trainer:
+        resume = trainer["resume"]
+        if (
+            not isinstance(resume, dict)
+            or set(resume) != {"from_checkpoint"}
+            or not isinstance(resume["from_checkpoint"], str)
+            or not resume["from_checkpoint"].strip()
+        ):
+            raise ValueError("trainer.resume requires from_checkpoint")
+
+
 def _validate_runner(runner, harnesses) -> None:
     if runner not in ALLOWED_RUNNERS:
         raise ValueError("runner_fqn must be the native Uni-Agent or Skill_RSI task runner")
     carriers = [harness.get("agent", {}).get("name") == "skill_rsi_harness" for harness in harnesses]
     if runner == SKILL_RSI_RUNNER_FQN and not all(carriers):
         raise ValueError("Skill_RSI runner requires skill_rsi_harness agent configurations")
-    if runner == RUNNER_FQN and any(carriers):
+    if runner != SKILL_RSI_RUNNER_FQN and any(carriers):
         raise ValueError("skill_rsi_harness requires the explicit Skill_RSI runner_fqn")
 
 
@@ -302,9 +412,19 @@ def build_overrides(recipe: dict[str, Any]) -> list[str]:
         },
         "mask_unfinished_episode": True,
     }
+    if recipe.get("observers", {}).get("rollout", {}).get("enabled"):
+        framework["trajectory_postprocessor_kwargs"]["observation_dir"] = str(
+            Path(recipe["output_dir"]) / "observations"
+        )
+    if recipe.get("runner_fqn") == SKILL_RSI_RUNNER_FQN and (
+        recipe.get("observers") or trainer.get("resume")
+    ):
+        framework["agent_runners"]["dreaming"]["runner_kwargs"]["episode_root"] = str(
+            Path(recipe["output_dir"]) / "episodes"
+        )
     values = {
         "model_engine": "megatron" if backend == "megatron" else "dp",
-        "actor_rollout_ref.hybrid_engine": False,
+        "actor_rollout_ref.hybrid_engine": trainer.get("mode") == "sync",
         "actor_rollout_ref.model.path": model["path"],
         "actor_rollout_ref.model.trust_remote_code": False,
         "actor_rollout_ref.model.enable_gradient_checkpointing": True,
@@ -368,7 +488,7 @@ def build_overrides(recipe: dict[str, Any]) -> list[str]:
             "harnesses": copy.deepcopy(data["harnesses"]),
         },
         "trainer.use_v1": True,
-        "trainer.v1.trainer_mode": "separate_async",
+        "trainer.v1.trainer_mode": trainer.get("mode", "separate_async"),
         "trainer.v1.separate_async.parameter_sync_step": async_cfg["sync_interval"],
         "trainer.v1.separate_async.num_warmup_batches": async_cfg["warmup_batches"],
         "trainer.v1.sampler.max_off_policy_threshold": async_cfg["max_version_span"],
@@ -383,12 +503,47 @@ def build_overrides(recipe: dict[str, Any]) -> list[str]:
         "trainer.default_local_dir": recipe["output_dir"],
         "trainer.save_freq": trainer.get("save_freq", 20),
         "trainer.test_freq": trainer.get("test_freq", 20),
-        "trainer.val_before_train": True,
+        "trainer.val_before_train": trainer.get("val_before_train", True),
         "transfer_queue.enable": True,
         # Existing Ray clusters may use a different Python by default. Install
         # this interpreter and the editable source paths identically on every node.
         "ray_kwargs.ray_init.runtime_env.py_executable": sys.executable,
     }
+    extension = values["++data.dreaming"]
+    if "sampling" in data:
+        extension["sampling"] = normalize_sampling(data["sampling"])
+    if "observers" in recipe:
+        extension["observers"] = copy.deepcopy(recipe["observers"])
+        if recipe["observers"].get("checkpoint", {}).get("backup_catalog"):
+            values["trainer.checkpoint_callback_class"] = CHECKPOINT_CALLBACK_FQN
+    if trainer.get("guard_empty_batches"):
+        extension["guard_empty_batches"] = True
+    if trainer.get("resume"):
+        values["trainer.resume_mode"] = "resume_path"
+        values["trainer.resume_from_path"] = trainer["resume"]["from_checkpoint"]
+    elif recipe.get("observers", {}).get("checkpoint"):
+        values["trainer.resume_mode"] = "disable"
+    lora = model.get("lora", {})
+    if lora.get("enabled"):
+        values.update(
+            {
+                "actor_rollout_ref.model.lora_rank": lora["rank"],
+                "actor_rollout_ref.model.lora_alpha": lora["alpha"],
+                "actor_rollout_ref.model.lora.merge": lora.get("merge", True),
+                "++actor_rollout_ref.actor.checkpoint.save_lora_only": lora.get("save_lora_only", True),
+            }
+        )
+    if "enable_thinking" in model:
+        values["++data.apply_chat_template_kwargs.enable_thinking"] = model["enable_thinking"]
+    for key, path in {
+        "max_model_len": "max_model_len",
+        "max_num_batched_tokens": "max_num_batched_tokens",
+        "enforce_eager": "enforce_eager",
+        "num_workers": "agent.num_workers",
+        "max_logprobs": "engine_kwargs.vllm.max_logprobs",
+    }.items():
+        if key in rollout:
+            values[f"++actor_rollout_ref.rollout.{path}"] = rollout[key]
     for key, value in correction.items():
         values[f"algorithm.rollout_correction.{key}"] = value
     if backend == "fsdp2":
@@ -476,15 +631,25 @@ def _verify_training_sources(upstream_dir: Path) -> None:
 
 def _validate_composed(config, omega_conf) -> None:
     """Prevent arbitrary trailing overrides from bypassing the integration contract."""
+    mode = config.trainer.v1.trainer_mode
+    if mode not in ("sync", "separate_async"):
+        raise ValueError("Unsupported trainer mode")
+    if mode == "sync":
+        rollout = config.actor_rollout_ref.rollout
+        if any(config.trainer[key] != rollout[key] for key in ("nnodes", "n_gpus_per_node")):
+            raise ValueError("sync requires matching trainer and rollout GPU topology")
+        sync = config.trainer.v1.separate_async
+        if sync.parameter_sync_step != 1 or sync.num_warmup_batches != 0:
+            raise ValueError("sync requires one update without warmup")
     required = {
         "trainer.use_v1": True,
-        "trainer.v1.trainer_mode": "separate_async",
+        "trainer.v1.trainer_mode": mode,
         "trainer.total_epochs": 1,
-        "actor_rollout_ref.hybrid_engine": False,
+        "actor_rollout_ref.hybrid_engine": mode == "sync",
         "transfer_queue.enable": True,
         "data.shuffle": False,
         "data.dataloader_num_workers": 0,
-        "data.gen_batch_size": 1,
+        "data.gen_batch_size": config.data.train_batch_size if mode == "sync" else 1,
         "data.custom_cls.path": "pkg://dreaming_agent_train.data.dataset",
         "data.custom_cls.name": "LiveTaskDataset",
         "actor_rollout_ref.rollout.agent.agent_loop_manager_class": FRAMEWORK_FQN,
@@ -518,6 +683,54 @@ def _validate_composed(config, omega_conf) -> None:
         config.data.dreaming.harnesses,
     )
     rc = config.algorithm.rollout_correction
+    extension = omega_conf.to_container(config.data.dreaming, resolve=True)
+    normalize_sampling(extension.get("sampling"))
+    observers = extension.get("observers", {})
+    trainer = {
+        "backend": config.actor_rollout_ref.actor.strategy,
+        "mode": mode,
+        "guard_empty_batches": extension.get("guard_empty_batches", False),
+    }
+    if type(trainer["guard_empty_batches"]) is not bool:
+        raise ValueError("guard_empty_batches must be a boolean")
+    if config.trainer.resume_mode == "resume_path":
+        trainer["resume"] = {"from_checkpoint": config.trainer.resume_from_path}
+    elif observers.get("checkpoint") and config.trainer.resume_mode != "disable":
+        raise ValueError("Observed checkpoints require an explicit resume path or disabled resume")
+    model = config.actor_rollout_ref.model
+    lora = {"enabled": False}
+    if model.lora_rank:
+        lora = {
+            "enabled": True,
+            "rank": model.lora_rank,
+            "alpha": model.lora_alpha,
+            "merge": model.lora.merge,
+            "save_lora_only": config.actor_rollout_ref.actor.checkpoint.get("save_lora_only", False),
+        }
+    _validate_extensions(
+        {
+            "trainer": trainer,
+            "model": {"lora": lora},
+            "algorithm": {
+                "score_centering": rc.score_centering,
+                "filter_groups": config.algorithm.filter_groups.enable,
+            },
+            "observers": observers,
+        }
+    )
+    if config.actor_rollout_ref.rollout.n < 2:
+        raise ValueError("GRPO requires rollout.n >= 2")
+    if observers.get("checkpoint", {}).get("backup_catalog"):
+        checkpoint = config.actor_rollout_ref.actor.checkpoint
+        if config.trainer.checkpoint_callback_class != CHECKPOINT_CALLBACK_FQN:
+            raise ValueError("Catalogue backups require the native checkpoint callback")
+        if checkpoint.async_save or not {"model", "optimizer", "extra"} <= set(checkpoint.save_contents):
+            raise ValueError("Catalogue backups require complete synchronous checkpoint writes")
+    if extension["slots"] < math.ceil(
+        (config.trainer.total_training_steps + config.trainer.v1.separate_async.num_warmup_batches)
+        * config.data.train_batch_size
+    ):
+        raise ValueError("data.slots must cover planned prompt consumption plus warmup")
     actor_rc = config.actor_rollout_ref.actor.policy_loss.rollout_correction
     if omega_conf.to_container(rc) != omega_conf.to_container(actor_rc):
         raise ValueError("actor and algorithm rollout correction must match exactly")
@@ -550,7 +763,7 @@ def _validate_composed(config, omega_conf) -> None:
 def launch(recipe: dict[str, Any], *, upstream_dir: str | Path, extra_overrides=(), dry_run: bool = False):
     """Run native run_ppo with catalogue-node affinity. Does not print environment secrets."""
     upstream_dir = Path(upstream_dir).expanduser().resolve()
-    compose_recipe(recipe, upstream_dir, extra_overrides=extra_overrides)
+    config = compose_recipe(recipe, upstream_dir, extra_overrides=extra_overrides)
     command = [
         sys.executable,
         "-m",
@@ -562,7 +775,13 @@ def launch(recipe: dict[str, Any], *, upstream_dir: str | Path, extra_overrides=
     ]
     if dry_run:
         return command
+    from .integrations.verl import require_integration
+
+    require_integration(config, upstream_dir)
     for key in ("catalog", "validation"):
+        if key == "catalog" and config.trainer.resume_mode == "resume_path":
+            # training_entry verifies and restores it once, before Ray starts.
+            continue
         if not Path(recipe["data"][key]).is_file():
             raise ValueError(f"data.{key} does not exist: {recipe['data'][key]}")
     env = os.environ.copy()

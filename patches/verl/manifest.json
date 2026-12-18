@@ -1,0 +1,17 @@
+{
+  "commit": "2bc6ac46043e31855cea194236ff7548c91817c8",
+  "files": {
+    "verl/trainer/ppo/v1/trainer_base.py": {
+      "original": "5c46b2242d27ec2444898d1b62b5c14e2303f55f648d5c5db80f2e501ed0d91d",
+      "patched": "f94810ef55f7a74401c07129cb9d6b2c07a3b10aa40e68c02c76843dda6056ec"
+    },
+    "verl/workers/engine_workers.py": {
+      "original": "781e4384762cc26c264e0baefddc6e9126472cac690d184660a37ba1200ef2c2",
+      "patched": "b4ec5b063c064bf368be2b9c43855cf0c673880e1b35651c663302173cd767ab"
+    },
+    "verl/trainer/ppo/score_centering.py": {
+      "original": "314067aaa35002acd8040a3a571e06498efcf67e52dc57bab7bdc879a71da781",
+      "patched": "86474c8762d8823586a6f5c0be2be7848f8c14e46abe1c432558a7bdb79d2f13"
+    }
+  }
+}

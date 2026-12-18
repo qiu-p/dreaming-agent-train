@@ -28,7 +28,9 @@ def _ids(value: Any, name: str) -> np.ndarray:
     return array
 
 
-def validate_trajectories(trajectories, *, task_result, require_topk: bool = False, topk_width: int = 0):
+def validate_trajectories(
+    trajectories, *, task_result, require_topk: bool = False, topk_width: int = 0, observation_dir=None
+):
     """Validate real uni-agent Trajectories and return the same object instances.
 
     Validation sampling intentionally omits top-k in upstream. The runner must
@@ -117,4 +119,8 @@ def validate_trajectories(trajectories, *, task_result, require_topk: bool = Fal
         if low is not None or high is not None:
             if type(low) is not int or type(high) is not int or low < 0 or low > high:
                 raise TrajectoryContractError(f"{prefix} has an invalid model-version span")
+    if observation_dir:
+        from .observers.rollout import completed
+
+        completed(observation_dir, task_result, result)
     return result

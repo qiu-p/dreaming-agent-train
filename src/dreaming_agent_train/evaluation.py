@@ -2,12 +2,36 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import tempfile
 from pathlib import Path
 
 from .data import Catalog, HarnessSpec, fingerprint, normalize_harnesses, task_row
 from .data.models import canonical_json
+
+
+def paired_seed(namespace: str, task_id: str, repeat: int) -> int:
+    """Share the initial random draw across models and harnesses for the same task."""
+    key = f"{namespace}:{task_id}:{repeat}".encode()
+    return int.from_bytes(hashlib.sha256(key).digest()[:4], "big") % 2147483647
+
+
+def validate_paired_row(header, row):
+    """Check the public identity even when both journals stop before the last cell."""
+    repeat = row["repeat"]
+    cell = header["cells"].get(row["cell_id"])
+    if (
+        not cell
+        or any(row.get(k) != v for k, v in cell.items())
+        or row.get("kind") != "episode"
+        or row.get("checkpoint_id") != header["checkpoint_id"]
+        or row.get("status") not in {"completed", "failed"}
+        or type(repeat) is not int
+        or not 0 <= repeat < header["repeats"]
+        or row.get("seed") != paired_seed(header["seed_namespace"], cell["task_id"], repeat)
+    ):
+        raise ValueError("Invalid paired evaluation row")
 
 
 def evaluation_plan(
