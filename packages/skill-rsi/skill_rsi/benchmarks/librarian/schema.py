@@ -136,6 +136,7 @@ class PrivateTask(StrictModel):
     """Trusted verifier inputs. This complete record must never enter a workspace."""
 
     corpus_id: str = Field(min_length=1)
+    interface: Literal["cli", "tools"] = "cli"
     documents: list[SourceDocument] = Field(min_length=1)
     questions: list[EvaluationQuestion] = Field(min_length=1)
     executor: ExecutorConfig = Field(default_factory=ExecutorConfig)
@@ -144,6 +145,14 @@ class PrivateTask(StrictModel):
 
     @model_validator(mode="after")
     def unique_documents(self) -> PrivateTask:
+        if self.interface == "tools":
+            if self.executor.mode == "builder":
+                raise ValueError("Structured tools require a frozen executor")
+            if self.executor.api_key_env or self.executor.backend == "gemini":
+                raise ValueError("Use a credential-free fixed endpoint or a proxy for container tools")
+            url = urlsplit(self.executor.base_url)
+            if url.query or url.fragment:
+                raise ValueError("The tool model endpoint must not contain query parameters or fragments")
         paths = [document.path for document in self.documents]
         if len(paths) != len(set(paths)):
             raise ValueError("document paths must be unique")

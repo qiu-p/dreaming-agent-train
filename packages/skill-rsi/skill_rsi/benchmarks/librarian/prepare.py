@@ -8,10 +8,57 @@ import os
 import tempfile
 from pathlib import Path
 
-from ...evidence.io import identifier, write_json
+from ...evidence.io import digest, encode, identifier, write_json
+from ..files import file_sha, files
 from .prompts import builder_instruction
+from .records import INDEX_SCHEMA
 from .runtime import initialize
 from .schema import PrivateTask
+
+
+def _public_task(bundle, task_id, record):
+    public = bundle / "public" / task_id
+    for document in record.documents:
+        path = public / "raw_docs" / document.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(document.content.encode("utf-8"))
+    manifest = record.public_manifest()
+    write_json(public / "manifest.json", manifest)
+    initialize(public, manifest)
+    return {
+        "id": task_id,
+        "instruction": builder_instruction(record.executor.mode, record.interface),
+        "public_dir": f"public/{task_id}",
+    }
+
+
+def materialize_indexed(records, bundle: Path) -> list[str]:
+    """Stream into the caller's private staging directory, retaining index order."""
+    bundle.mkdir(mode=0o700, parents=True)
+    (bundle / "private/records").mkdir(mode=0o700, parents=True)
+    rows, entries, executor = [], {}, None
+    for key, record in records:
+        identifier(key)
+        if key in entries or record.interface != "tools" or record.corpus_id != key:
+            raise ValueError("Expected unique structured Librarian corpora")
+        if executor is not None and record.executor != executor:
+            raise ValueError("Expected a single fixed executor per indexed split")
+        executor = record.executor
+        row = _public_task(bundle, key, record)
+        rows.append(row)
+        path = bundle / "private/records" / f"{key}.json"
+        write_json(path, record.model_dump())
+        entries[key] = {
+            "private_sha256": file_sha(path),
+            "input_sha256": digest(encode(files(bundle / row["public_dir"]))),
+        }
+    if not rows:
+        raise ValueError("Empty Librarian split")
+    write_json(bundle / "tasks.json", rows)
+    write_json(bundle / "private/tasks.json", {
+        "schema": INDEX_SCHEMA, "executor": executor.model_dump(), "tasks": entries,
+    })
+    return list(entries)
 
 
 def materialize(source: dict, output: Path) -> Path:
@@ -33,21 +80,7 @@ def materialize(source: dict, output: Path) -> Path:
         bundle.mkdir(mode=0o700)
         rows, private = [], {}
         for task_id, record in sorted(records.items()):
-            public = bundle / "public" / task_id
-            for document in record.documents:
-                path = public / "raw_docs" / document.path
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(document.content, encoding="utf-8")
-            manifest = record.public_manifest()
-            write_json(public / "manifest.json", manifest)
-            initialize(public, manifest)
-            rows.append(
-                {
-                    "id": task_id,
-                    "instruction": builder_instruction(record.executor.mode),
-                    "public_dir": f"public/{task_id}",
-                }
-            )
+            rows.append(_public_task(bundle, task_id, record))
             private[task_id] = record.model_dump()
         write_json(bundle / "tasks.json", rows)
         (bundle / "private").mkdir(mode=0o700)

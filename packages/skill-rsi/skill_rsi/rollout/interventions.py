@@ -137,6 +137,12 @@ def normalize_intervention(value, *, host=None, base=None):
             if not isinstance(constraint, dict):
                 raise ValueError("A constraint must be an object")
             _relative(constraint.get("source_path"))
+            if not all(isinstance(constraint.get(key), str) and constraint[key].strip()
+                       for key in ("object_id", "field")):
+                raise ValueError("An intervention constraint requires object_id and field")
+            pointer = constraint.get("pointer")
+            if pointer is not None and (not isinstance(pointer, str) or (pointer and not pointer.startswith("/"))):
+                raise ValueError("constraint.pointer must be a JSON Pointer")
             targets = constraint.get("target_paths", [])
             if not isinstance(targets, list):
                 raise ValueError("constraint.target_paths must be an array")

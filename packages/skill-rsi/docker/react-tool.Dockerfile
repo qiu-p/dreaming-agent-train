@@ -15,6 +15,7 @@ RUN mkdir /tmp/uni-agent && tar -xzf /tmp/uni-agent.tar.gz --strip-components=1 
     && cp /tmp/uni-agent/LICENSE /opt/react/licenses/uni-agent/LICENSE \
     && /opt/react/bin/python -c 'from uni_agent.agents.react.agent import ReActAgent; from uni_agent.sandbox import LocalSandbox' \
     && rm -rf /tmp/uni-agent /tmp/uni-agent.tar.gz
+COPY skill_rsi /opt/react/skill_rsi
 COPY skill_rsi/rollout/runners/react.py /opt/react/runner.py
 FROM scratch
 COPY --from=build /opt/react /opt/react

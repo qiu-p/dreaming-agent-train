@@ -14,9 +14,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     && rm /tmp/librarian.tar.gz
 WORKDIR /opt/skill-rsi
 COPY skill_rsi/__init__.py /opt/skill-rsi/skill_rsi/__init__.py
+COPY skill_rsi/rollout/__init__.py skill_rsi/rollout/tools.py /opt/skill-rsi/skill_rsi/rollout/
 COPY skill_rsi/benchmarks/librarian/__init__.py \
      skill_rsi/benchmarks/librarian/schema.py \
      skill_rsi/benchmarks/librarian/runtime.py \
+     skill_rsi/benchmarks/librarian/tools.py \
      skill_rsi/benchmarks/librarian/cli.py \
      /opt/skill-rsi/skill_rsi/benchmarks/librarian/
 RUN touch /opt/skill-rsi/skill_rsi/benchmarks/__init__.py && mkdir -p /workspace

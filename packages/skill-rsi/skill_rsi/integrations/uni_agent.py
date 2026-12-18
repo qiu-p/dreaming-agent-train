@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
 from threading import Event, Lock
@@ -22,6 +23,7 @@ from uni_agent.tasks import Task, TaskConfig, TaskResult
 from uni_agent.tasks.registry import register_task
 
 from ..evidence.io import identifier, write_json
+from .evaluation import evaluation_attempt
 
 TASK_NAME = "skill_rsi_suite"
 RUNNER_FQN = "skill_rsi.integrations.uni_agent.run_task"
@@ -123,10 +125,12 @@ class SkillRSISuiteTask(Task):
 
         episode = Path(config.output_root) / f"{task.id}-{uuid4().hex}"
         episode.mkdir(parents=True, exist_ok=False, mode=0o700)
+        attempt = evaluation_attempt.get()
+        capture_owner = "standalone_evaluation" if attempt else "uni_agent_gateway"
         receipt = {
             "schema": "skill-rsi.uni-agent-task.v1", "task_id": task.id,
             "suite_sha256": suite.digest, "harness": deepcopy(config.agent.harness),
-            "capture_owner": "uni_agent_gateway", "status": "started", "reward": None,
+            "capture_owner": capture_owner, "status": "started", "reward": None,
             "harness_version_source": "operator_assertion",
         }
         write_json(episode / "receipt.json", receipt)
@@ -134,47 +138,61 @@ class SkillRSISuiteTask(Task):
         executor_closed = False
         try:
             workspace = episode / "workspace"
-            spec = suite.prepare(task, workspace)
-            executor = create_executor(
-                spec, workspace=workspace, root=episode, runtime=config.agent.harness.get("runtime"),
-            )
-            with lock:
-                active["executor"] = executor
-            if cancelled.is_set():
-                raise SuiteExecutionError("Task cancelled before execution")
-            executor.start()
-            if cancelled.is_set():
-                executor.cancel()
-                raise SuiteExecutionError("Task cancelled during environment startup")
-            (episode / "prompt.txt").write_text(task.instruction, encoding="utf-8")
-            launch, intervention_identity = prepare_episode_launch(
-                config.agent.harness, {"model": model, "execution": spec.to_dict()},
-                episode.name, workspace, episode, task.instruction,
-                executor=executor, timeout=config.timeout_seconds,
-                model_base_url=endpoint, model_api_key=config.agent.model.api_key,
-            )
-            if intervention_identity is not None:
-                receipt["intervention_identity"] = intervention_identity
-            execution = executor.run(launch)
-            harness_result = read_harness_result(episode)
-            if harness_result is not None:
-                execution["harness_result"] = harness_result
-            receipt["execution"] = execution
-            record_environment(receipt, executor)
-            if intervention_identity is not None:
-                receipt["intervention"] = collect_intervention(episode, intervention_identity)
-                execution["intervention"] = receipt["intervention"]
-            if execution.get("status") != "completed" or cancelled.is_set():
-                raise SuiteExecutionError("Harness failed, timed out or was cancelled")
-            # Archive the public result before the private evaluator runs. The
-            # evaluator inherits the host's environment, never the builder's
-            # session URL/key overrides.
-            manifest = executor.snapshot(episode / "artifacts")
-            write_json(episode / "artifacts.json", manifest)
-            executor.close()
-            executor_closed = True
-            record_environment(receipt, executor)
-            score = suite.evaluate(task, workspace, execution, root=episode / "verification")
+            if attempt and attempt.restore(episode, receipt):
+                execution = receipt["execution"]
+                harness_result = execution.get("harness_result")
+            else:
+                with attempt.builders if attempt else nullcontext():
+                    spec = suite.prepare(task, workspace)
+                    executor = create_executor(
+                        spec, workspace=workspace, root=episode, runtime=config.agent.harness.get("runtime"),
+                    )
+                    with lock:
+                        active["executor"] = executor
+                    if cancelled.is_set():
+                        raise SuiteExecutionError("Task cancelled before execution")
+                    executor.start()
+                    if cancelled.is_set():
+                        executor.cancel()
+                        raise SuiteExecutionError("Task cancelled during environment startup")
+                    (episode / "prompt.txt").write_text(task.instruction, encoding="utf-8")
+                    launch, intervention_identity = prepare_episode_launch(
+                        config.agent.harness, {"model": model, "execution": spec.to_dict()},
+                        episode.name, workspace, episode, task.instruction,
+                        executor=executor, timeout=config.timeout_seconds,
+                        model_base_url=endpoint, model_api_key=config.agent.model.api_key,
+                        task_tools=suite.task_record(task.id).get("task_tools"),
+                        rollout_seed=config.metadata.get("dreaming", {}).get("evaluation_seed"),
+                    )
+                    if intervention_identity is not None:
+                        receipt["intervention_identity"] = intervention_identity
+                    execution = executor.run(launch)
+                    harness_result = read_harness_result(episode)
+                    if config.agent.harness.get("task_tools") and harness_result is None:
+                        raise SuiteExecutionError("Missing structured harness result")
+                    if harness_result is not None:
+                        execution["harness_result"] = harness_result
+                    receipt["execution"] = execution
+                    record_environment(receipt, executor)
+                    if intervention_identity is not None:
+                        receipt["intervention"] = collect_intervention(episode, intervention_identity)
+                        execution["intervention"] = receipt["intervention"]
+                    if execution.get("status") != "completed" or cancelled.is_set():
+                        raise SuiteExecutionError("Harness failed, timed out or was cancelled")
+                    # Archive the public result before the private evaluator runs. The
+                    # evaluator inherits the host's environment, never the builder's
+                    # session URL/key overrides.
+                    manifest = executor.snapshot(episode / "artifacts")
+                    write_json(episode / "artifacts.json", manifest)
+                    executor.close()
+                    executor_closed = True
+                    record_environment(receipt, executor)
+                    if attempt:
+                        attempt.publish(episode, receipt, manifest)
+            with attempt.graders if attempt else nullcontext():
+                if cancelled.is_set():
+                    raise SuiteExecutionError("Task cancelled before verification")
+                score = suite.evaluate(task, workspace, execution, root=episode / "verification")
             write_json(episode / "score.json", score)
             if cancelled.is_set():
                 raise SuiteExecutionError("Task cancelled during verification")
@@ -186,11 +204,14 @@ class SkillRSISuiteTask(Task):
                 "task_id": task.id, "suite_sha256": suite.digest,
                 "harness_id": config.agent.harness.get("id", config.agent.harness["name"]),
                 "harness_version": config.agent.harness["version"],
-                "receipt": str(episode / "receipt.json"), "capture_owner": "uni_agent_gateway",
+                "receipt": str(episode / "receipt.json"), "capture_owner": capture_owner,
                 "metrics": deepcopy(score.get("metrics", {})),
             }}
             if "execution_images" in receipt:
                 info["skill_rsi"]["execution_images"] = deepcopy(receipt["execution_images"])
+            if attempt:
+                info["skill_rsi"]["regraded"] = "regraded_from" in receipt
+                info["skill_rsi"]["harness_info"] = deepcopy((harness_result or {}).get("info", {}))
             if "intervention_identity" in receipt:
                 info["skill_rsi"]["intervention_identity"] = deepcopy(receipt["intervention_identity"])
             info["skill_rsi"]["train_target"] = config.agent.harness.get("intervention", {}).get(
@@ -238,7 +259,19 @@ async def run_task(**kwargs) -> TaskResult:
     sample = (kwargs.get("tools_kwargs") or {}).get("task")
     if not isinstance(sample, dict) or sample.get("name") != TASK_NAME:
         raise ValueError("Skill_RSI runner requires tools_kwargs.task.name=skill_rsi_suite")
-    return await native_run_task(**kwargs)
+    episode_root = kwargs.pop("episode_root", None)
+    if episode_root is not None:
+        # Runtime output routing can change on continuation without rewriting
+        # the frozen task, the catalogue or any previously allocated draws.
+        kwargs["tools_kwargs"] = {**kwargs["tools_kwargs"], "task": {**sample, "output_root": episode_root}}
+    attempt = kwargs.pop("evaluation_attempt", None)
+    if attempt and sample.get("metadata", {}).get("dreaming", {}).get("split") != "eval":
+        raise ValueError("Builder snapshots are exclusive to standalone held-out evaluation")
+    token = evaluation_attempt.set(attempt)
+    try:
+        return await native_run_task(**kwargs)
+    finally:
+        evaluation_attempt.reset(token)
 
 
 def export_task_configs(
@@ -258,6 +291,8 @@ def export_task_configs(
     for task in suite.tasks():
         if harness.get("runtime") and suite.task_record(task.id)["execution"]["kind"] != "docker":
             raise ValueError("harness.runtime requires a Docker task execution environment")
+        if bool(harness.get("task_tools")) != ("task_tools" in suite.task_record(task.id)):
+            raise ValueError("Harness and frozen suite disagree about structured task tools")
         config = SkillRSISuiteTaskConfig(
             agent=SkillRSIHarnessConfig(harness=harness), suite_manifest=str(suite.manifest_path),
             suite_sha256=suite.digest, task_id=task.id,

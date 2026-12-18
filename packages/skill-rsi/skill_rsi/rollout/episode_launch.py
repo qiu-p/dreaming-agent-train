@@ -100,6 +100,8 @@ def prepare_episode_launch(
     timeout,
     model_base_url=None,
     model_api_key=None,
+    task_tools=None,
+    rollout_seed=None,
 ):
     """Return (LaunchSpec, optional intervention identity), without starting it."""
     root, workspace = Path(root).resolve(), Path(workspace).resolve()
@@ -130,6 +132,29 @@ def prepare_episode_launch(
         model_base_url=actor_url,
         model_api_key=actor_key,
     )
+    if bool(harness.get("task_tools")) != (task_tools is not None):
+        raise ValueError("Harness and frozen suite disagree about structured task tools")
+    if task_tools is not None:
+        from .tools import fingerprint
+
+        if config["execution"]["kind"] != "docker" or config["execution"].get("pass_env"):
+            raise ValueError("Task tools must run in an isolated Docker execution environment")
+        spec = task_tools["manifest"]
+        env["SKILL_RSI_TASK_TOOLS"] = spec["provider"]
+        env["SKILL_RSI_TASK_TOOLS_SHA256"] = fingerprint(spec)
+        if rollout_seed is not None:
+            if type(rollout_seed) is not int or not 0 <= rollout_seed < 2**31 - 1:
+                raise ValueError("Invalid evaluation seed")
+            env["SKILL_RSI_ROLLOUT_SEED"] = str(rollout_seed)
+        compaction = dict(harness.get("compaction", {}))
+        for name, url in (("SKILL_RSI_TOOL_BASE_URL", task_tools.get("base_url")),
+                          ("SKILL_RSI_COMPACTION_BASE_URL", compaction.pop("base_url", None))):
+            if url:
+                if _same_training_route(url, train_url, executor):
+                    raise ValueError("Fixed task models cannot use the training Gateway session")
+                env[name] = url
+        if compaction:
+            env["SKILL_RSI_COMPACTION"] = json.dumps(compaction, allow_nan=False)
     if not intervention and harness["name"] != "dsh":
         return LaunchSpec(argv, env, workspace, timeout=timeout, logroot=root), None
     if policy_binding:

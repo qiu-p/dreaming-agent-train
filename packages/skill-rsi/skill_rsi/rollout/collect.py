@@ -152,12 +152,15 @@ def _attempt(config, task, harness, group_id, replica, root, suite_manifest):
         launch, intervention_identity = prepare_episode_launch(
             harness, {**config, "execution": spec.to_dict()}, session_id,
             workspace, root, task["instruction"], executor=executor, timeout=config["timeout_seconds"],
+            task_tools=suite.task_record(task["id"]).get("task_tools"),
         )
         if intervention_identity is not None:
             receipt["intervention_identity"] = intervention_identity
         executor.start()
         receipt["execution"] = executor.run(launch)
         result = read_harness_result(root)
+        if harness.get("task_tools") and result is None:
+            raise ValueError("Missing structured harness result")
         if result is not None:
             receipt["execution"]["harness_result"] = result
         record_environment(receipt, executor)

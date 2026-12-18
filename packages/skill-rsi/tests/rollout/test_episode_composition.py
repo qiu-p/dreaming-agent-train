@@ -50,7 +50,7 @@ if os.environ.get('SKILL_RSI_TRAIN_TARGET') == 'memory_policy':
         if decision.proposed_action:
             runtime.record_receipt(decision.operation_key, {'stage':'delivered', 'status':'applied',
                 'receipt_ref':{'fixture':'synthetic-cli', 'request':'scripted-solver'},
-                'model_input_visibility':'confirmed_in_synthetic_solver_request'})
+                'model_input_visibility':'confirmed_in_solver_request'})
 Path('result.json').write_text(json.dumps({'answer':document['choices'][0]['message']['content']}))
 """
 

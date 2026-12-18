@@ -36,8 +36,11 @@ class LibrarianBuildContextTests(unittest.TestCase):
 
     def test_split_contexts_keep_task_and_harness_separate(self):
         project = Path(__file__).resolve().parents[2]
+        tools = {"skill_rsi/rollout/__init__.py", "skill_rsi/rollout/tools.py"}
+        runner = {*tools, "skill_rsi/__init__.py", "skill_rsi/rollout/compaction.py"}
         expected = {
             "task": {
+                *tools, "skill_rsi/benchmarks/librarian/tools.py",
                 "docker/librarian-task.Dockerfile",
                 "skill_rsi/__init__.py",
                 "skill_rsi/benchmarks/librarian/__init__.py",
@@ -46,8 +49,13 @@ class LibrarianBuildContextTests(unittest.TestCase):
                 "skill_rsi/benchmarks/librarian/cli.py",
             },
             "react": {
+                *runner,
                 "docker/react-tool.Dockerfile",
                 "skill_rsi/rollout/runners/react.py",
+            },
+            "pi": {
+                *runner, "docker/pi-tool.Dockerfile", "skill_rsi/rollout/runners/pi.py",
+                "harnesses/pi/runner.ts", "harnesses/pi/package.json", "harnesses/pi/package-lock.json",
             },
             "mini-swe": {
                 "docker/mini-swe-tool.Dockerfile",
@@ -70,7 +78,8 @@ class LibrarianBuildContextTests(unittest.TestCase):
                     for member in context.getmembers():
                         self.assertTrue(member.isfile())
                         content = context.extractfile(member).read()
-                        self.assertEqual(content, (project / member.name).read_bytes())
+                        base = project.parents[1] if member.name.startswith("harnesses/") else project
+                        self.assertEqual(content, (base / member.name).read_bytes())
                         if member.name.endswith(".py"):
                             compile(content, member.name, "exec")
                 if target == "task":

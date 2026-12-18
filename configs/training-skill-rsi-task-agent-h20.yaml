@@ -38,6 +38,14 @@ data:
           delivery_requirement: submitted
           required_capabilities:
           - append_context
+          # This example targets the public Librarian CLI workspace.
+          setup:
+            constraints:
+            - object_id: librarian-executor
+              field: mode
+              source_path: manifest.json
+              pointer: /executor/mode
+              target_paths: [runtime.json, state.json]
           extensions:
           - source: builtin:constraint-check
             mode: apply

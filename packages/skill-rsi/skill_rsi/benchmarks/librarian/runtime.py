@@ -127,7 +127,7 @@ def operate(root: Path, operation: str, args: dict[str, Any]) -> dict[str, Any]:
                 model="local-extractive-v1"
                 if config.mode == "extractive"
                 else config.model,
-                base_url=config.base_url,
+                base_url=os.environ.get("SKILL_RSI_TOOL_BASE_URL", config.base_url),
                 api_key_env=config.api_key_env,
                 deterministic=config.mode == "extractive",
                 max_source_chars=config.max_source_chars,

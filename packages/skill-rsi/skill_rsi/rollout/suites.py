@@ -63,6 +63,13 @@ def _configuration(suite, definition, verifier):
     return digest(encode(result))
 
 
+def _task_tools(suite, task):
+    # Optional benchmark capability. Existing plugins and CLI suites have no
+    # extra fields, so their historical revision hashes remain valid.
+    factory = getattr(suite, "task_tools", None)
+    return factory(task) if factory is not None else None
+
+
 def freeze_suite(definition, base, directory, *, verifier=None, execution=None):
     """Prepare each task once, then freeze its files and execution specification."""
     base, directory = Path(base).resolve(), Path(directory).resolve()
@@ -89,6 +96,11 @@ def freeze_suite(definition, base, directory, *, verifier=None, execution=None):
         inventory = files(workspace)
         row = {"id": task.id, "instruction": task.instruction, "public_dir": relative,
                "input_sha256": digest(encode(inventory)), "execution": spec.to_dict()}
+        tools = _task_tools(suite, task)
+        if tools is not None:
+            if spec.kind != "docker" or spec.pass_env:
+                raise ValueError("Structured task tools require Docker without pass_env")
+            row["task_tools"] = tools
         row["revision"] = digest(encode(row))
         rows.append(row)
     if source_digest != _configuration(suite, definition, verifier):
@@ -119,6 +131,9 @@ class FrozenSuite:
             raise ValueError("Frozen suite contains duplicate or missing tasks")
         if set(self._rows) != set(self._original):
             raise ValueError("Suite task identities changed since freezing")
+        for key, row in self._rows.items():
+            if row.get("task_tools") != _task_tools(self.suite, self._original[key]):
+                raise ValueError("Task tools changed since freezing")
         self._check_source()
 
     def _check_source(self):
@@ -135,6 +150,9 @@ class FrozenSuite:
 
     def prepare(self, task, workspace):
         row = self._rows[task.id]
+        validate = getattr(self.suite, "validate_frozen_task", None)
+        if validate is not None:
+            validate(task.id, row["input_sha256"])
         source = inside(self.manifest_path.parent, row["public_dir"])
         if digest(encode(files(source))) != row["input_sha256"]:
             raise ValueError("Frozen public input digest differs")

@@ -11,3 +11,6 @@ runs/
 state/
 *.sqlite*
 .env
+node_modules/
+.env.*
+!.env.example

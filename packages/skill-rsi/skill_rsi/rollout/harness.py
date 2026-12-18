@@ -16,11 +16,21 @@ def normalize_harness(value, *, require_version=False, base=None):
 
     if not isinstance(value, dict):
         raise ValueError("harness must be an object")
-    if set(value) - {"name", "id", "command", "version", "args", "runtime", "intervention", "driver_python"}:
+    if set(value) - {"name", "id", "command", "version", "args", "runtime", "intervention", "driver_python",
+                     "task_tools", "compaction"}:
         raise ValueError("Unknown harness settings")
     result = deepcopy(value)
     name = result.get("name")
     get_driver(name)
+    if "task_tools" in result:
+        if (result["task_tools"] is not True or name != "custom" or result.get("intervention")
+                or not result.get("runtime")):
+            raise ValueError("task_tools requires a custom Docker runtime without interventions")
+    if "compaction" in result:
+        from .compaction import normalize_compaction
+        if not result.get("task_tools"):
+            raise ValueError("compaction requires a task_tools harness")
+        result["compaction"] = normalize_compaction(result["compaction"])
     result["id"] = identifier(result.get("id", name))
     args = result.get("args", [])
     if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):

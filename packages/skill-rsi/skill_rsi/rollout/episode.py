@@ -85,6 +85,22 @@ def _extension_sources(config, control):
     return selected, manifests
 
 
+def _delivery(decision):
+    """Distinguish a local return from evidence about the next solver request."""
+    receipts = [
+        item for item in decision.get("receipts", [])
+        if item.get("stage") in {"delivered", "outcome"}
+        and item.get("status") in {"applied", "delivered", "completed", "succeeded"}
+    ]
+    visible = any(
+        item.get("model_input_visibility") in {
+            "confirmed", "confirmed_in_solver_request"
+        } and item.get("receipt_ref")
+        for item in receipts
+    )
+    return bool(receipts), visible
+
+
 def _evidence(adapter, runtime, workspace, state, config):
     report = adapter.probe(workspace, state)
     bindings = [binding.to_dict() for binding in runtime.bindings(adapter.name)]
@@ -116,12 +132,19 @@ def _evidence(adapter, runtime, workspace, state, config):
         "host_capabilities_changed",
         "binding_digest_mismatch",
     )
+    applied = visible_count = 0
     for decision in decisions:
         if str(decision.get("reason", "")).startswith(failures):
             problems.append("policy_decision_failed:" + str(decision.get("decision_id")))
         if decision.get("status") == "model_pending":
             problems.append("policy_decision_pending:" + str(decision.get("decision_id")))
         action = decision.get("proposed_action")
+        confirmed, visible = _delivery(decision)
+        if action is not None and decision.get("mode") == "apply":
+            applied += 1
+            visible_count += int(visible)
+        if decision.get("mode") == "shadow" and confirmed:
+            problems.append("shadow_action_delivered:" + str(decision.get("decision_id")))
         if (
             action is not None
             and decision.get("mode") == "apply"
@@ -134,13 +157,10 @@ def _evidence(adapter, runtime, workspace, state, config):
             and decision.get("mode") == "apply"
             and config["delivery_requirement"] == "confirmed"
         ):
-            confirmed = any(
-                item.get("stage") in {"delivered", "outcome"}
-                and item.get("status") in {"applied", "delivered", "completed", "succeeded"}
-                for item in decision.get("receipts", [])
-            )
             if not confirmed:
                 problems.append("policy_delivery_unconfirmed:" + str(decision.get("decision_id")))
+            elif config["train_target"] == "memory_policy" and not visible:
+                problems.append("model_input_visibility_unverified:" + str(decision.get("decision_id")))
     calls = [
         decision.get("costs", {}).get("model_call")
         for decision in decisions
@@ -160,7 +180,8 @@ def _evidence(adapter, runtime, workspace, state, config):
         "model_calls": calls,
         "problems": problems,
         "delivery_requirement": config["delivery_requirement"],
-        "model_input_visibility": "unknown",
+        "model_input_visibility": "confirmed" if applied and applied == visible_count else "unknown",
+        "model_input_confirmations": visible_count,
     }
 
 
