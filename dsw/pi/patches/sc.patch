@@ -1,0 +1,133 @@
+--- a/packages/skill-rsi/skill_rsi/benchmarks/librarian/suite.py
++++ b/packages/skill-rsi/skill_rsi/benchmarks/librarian/suite.py
+@@ -174,9 +174,27 @@
+         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+         validate_snapshot_paths(snapshot)
+         evaluation = record.evaluation.model_dump()
++        if os.environ.get("PI_CA_DIR") and Path(workspace).parent.name=="ca" and Path(workspace).name.startswith("probe-"):
++            for key in ("answerer","judge"):
++                evaluation[key]["base_url"]=evaluation[key]["base_url"].replace("/v1","/probe/v1")
++        if os.environ.get("PI_CA_DIR") and evaluation["repeats"]!=4:
++            raise ValueError("CA requires 4 repeats")
+         if self.grader_python:
+             evaluation["python_executable"] = self.grader_python
+-        result = asyncio.run(
++        if os.environ.get("PI_CA_DIR"):
++            from dreaming_agent_train.ca_backend import cached_terminal
++            cached=cached_terminal.get()
++            if cached is not None:
++                path,n,value,mode=cached
++                if path!=str(Path(workspace).resolve()) or len(record.questions)!=1 or snapshot["question_id"]!=record.corpus_id:
++                    raise ValueError("cached result identity mismatch")
++                return {"reward":value,"metrics":{"status":"scored","questions":1,"active_files":n,"accuracy":value,
++                    "synthetic_reads":0,"evaluation_mode":evaluation["mode"],"sc_source":mode}}
++        runner = asyncio.run
++        if os.environ.get("PI_CA_DIR"):
++            from dreaming_agent_train.ca_backend import run_grade
++            runner = run_grade
++        result = runner(
+             grade_in_subprocess(
+                 {
+                     "corpus_id": record.corpus_id,
+--- a/packages/skill-rsi/skill_rsi/integrations/uni_agent.py
++++ b/packages/skill-rsi/skill_rsi/integrations/uni_agent.py
+@@ -125,6 +125,11 @@
+ 
+         episode = Path(config.output_root) / f"{task.id}-{uuid4().hex}"
+         episode.mkdir(parents=True, exist_ok=False, mode=0o700)
++        from os import getenv
++        ca_mode = bool(getenv("PI_CA_DIR")) and config.metadata.get("dreaming",{}).get("split")=="train"
++        if ca_mode:
++            from dreaming_agent_train import ca_backend
++            _,ca_config=ca_backend.settings()
+         attempt = evaluation_attempt.get()
+         capture_owner = "standalone_evaluation" if attempt else "uni_agent_gateway"
+         receipt = {
+@@ -166,6 +171,8 @@
+                     )
+                     if intervention_identity is not None:
+                         receipt["intervention_identity"] = intervention_identity
++                    if ca_mode:
++                        launch.env["PI_CA_TURNS"]="compaction"
+                     execution = executor.run(launch)
+                     harness_result = read_harness_result(episode)
+                     if config.agent.harness.get("task_tools") and harness_result is None:
+@@ -192,7 +199,10 @@
+             with attempt.graders if attempt else nullcontext():
+                 if cancelled.is_set():
+                     raise SuiteExecutionError("Task cancelled before verification")
+-                score = suite.evaluate(task, workspace, execution, root=episode / "verification")
++                if ca_mode:
++                    score = ca_backend.score(suite,task,workspace,execution,episode)
++                else:
++                    score = suite.evaluate(task, workspace, execution, root=episode / "verification")
+             write_json(episode / "score.json", score)
+             if cancelled.is_set():
+                 raise SuiteExecutionError("Task cancelled during verification")
+--- a/packages/skill-rsi/skill_rsi/rollout/runners/pi.py
++++ b/packages/skill-rsi/skill_rsi/rollout/runners/pi.py
+@@ -19,6 +19,10 @@
+         await process.stdin.drain()
+ 
+     await send(init)
++    capture = None
++    if os.environ.get("PI_CA_TURNS"):
++        from skill_rsi.rollout.ca_turns import Recorder
++        capture = Recorder(session.workspace)
+     transcript = list(init["prompt"])
+     allowed = {item["function"]["name"] for item in session.schemas}
+     steps = requests = 0
+@@ -33,17 +37,21 @@
+             if message["name"] not in allowed or steps >= init["maxSteps"]:
+                 raise RuntimeError("Unexpected Pi tool call")
+             result = await session.call(message["name"], message["args"], timeout)
++            if capture: capture.action(message["name"], result.status)
+             await send({"type": "result", "id": requests, "status": result.status, "text": result.text})
+         elif kind == "compact":
+             if message["step"] != steps:
+                 raise RuntimeError("Pi compaction out of order")
++            frozen = capture.before_compact(message["step"]) if capture else None
+             summary = await compact(transcript, message["tokens"], compaction)
++            if capture: capture.after_compact(frozen,summary)
+             await send({"type": "result", "id": requests, "summary": summary})
+         elif kind == "event":
+             steps += 1
+             if message["kind"] != "turn" or message["step"] != steps or steps > init["maxSteps"]:
+                 raise RuntimeError("Invalid Pi turn index")
+             transcript.extend(message["messages"])
++            if capture: capture.turn(message)
+         elif kind == "error":
+             raise RuntimeError("Pi loop failed: " + message["error"])
+         elif kind == "done":
+@@ -56,6 +64,7 @@
+                 or message["finished"] is not (info["termination_reason"] == "finished")
+             ):
+                 raise RuntimeError("Pi completion mismatch")
++            if capture: capture.finish(info)
+             return {"schema": "skill-rsi.harness-result.v1", "finished": message["finished"], "info": info}
+         else:
+             raise RuntimeError("Unknown Pi event")
+--- a/vendor/uni-agent/verl/verl/trainer/ppo/v1/utils.py
++++ b/vendor/uni-agent/verl/verl/trainer/ppo/v1/utils.py
+@@ -164,6 +164,11 @@
+     in ``batch_keys``. Non-GRPO estimators, such as GAE, are delegated to the
+     original ``compute_advantage()`` unchanged.
+     """
++    from os import getenv
++    if getenv("PI_CA_DIR"):
++        if adv_estimator != core_algos.AdvantageEstimator.GRPO:
++            raise ValueError("The CA switch is only supported for GRPO")
++        if not norm_adv_by_std_in_grpo: raise ValueError("SC needs normalized GRPO")
+     if adv_estimator != core_algos.AdvantageEstimator.GRPO:
+         return compute_advantage(
+             data,
+@@ -212,6 +217,9 @@
+     scores = final_scores[row_to_local_index]
+     scores = scores.unsqueeze(-1) * data.batch["response_mask"]
+ 
++    if getenv("PI_CA_DIR"):
++        from dreaming_agent_train.ca_backend import advantages
++        return advantages(data,batch_keys,num_repeat,scores)
+     data.batch["advantages"] = scores
+     data.batch["returns"] = scores
+     return data

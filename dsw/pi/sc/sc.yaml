@@ -1,0 +1,5 @@
+estimator: pi_segment_centered_v1
+lambda: 1.0
+group_size: 4
+repeats: 4
+max_live_probe_graders: 6

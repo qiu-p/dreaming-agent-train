@@ -1,2 +1,4 @@
 *.sh text eol=lf
 patches/verl/*.patch text eol=lf whitespace=-blank-at-eol
+dsw/pi/patches/*.patch text eol=lf whitespace=-blank-at-eol
+dsw/pi/**/*.py text eol=lf

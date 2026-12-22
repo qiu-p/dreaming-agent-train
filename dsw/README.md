@@ -16,3 +16,5 @@ bash dsw/launch.sh "$cfg"
 - `archive.py` 向指定本地目录或已挂载的持久存储复制已校验的 checkpoint 文件，并复核副本。目标必须与源目录分开。仅归档校验清单中的文件，源数据、冻结 suite、配方、顺序文件、模型版本与评估日志需另外保留。
 
 示例路径需替换成已授权的私有位置。不要把训练数据或 checkpoint 提交进 Git。
+
+[Pi Harness 三组实验](pi/README.md)提供可信单租户 DSW 上的 Native、逐轮 CA 和片段级 SC 部署、单步验收、训练及配对评测说明。

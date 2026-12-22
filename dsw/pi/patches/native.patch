@@ -1,0 +1,120 @@
+--- a/packages/skill-rsi/skill_rsi/rollout/compaction.py
++++ b/packages/skill-rsi/skill_rsi/rollout/compaction.py
+@@ -69,7 +69,11 @@
+         headers={"Content-Type": "application/json"},
+     )
+     with urlopen(request, timeout=config["timeout_seconds"]) as response:
+-        message = json.load(response)["choices"][0]["message"]
++        body = json.load(response)
++        from .fixed_writer import filtered
++        if config["base_url"] == "http://127.0.0.1:8101/v1" and filtered(body):
++            return "History summary unavailable due to provider content filtering. Do not reconstruct filtered text."
++        message = body["choices"][0]["message"]
+     if (
+         message.get("tool_calls")
+         or not isinstance(message.get("content"), str)
+--- /dev/null
++++ b/packages/skill-rsi/skill_rsi/rollout/dsw_pi.py
+@@ -0,0 +1,15 @@
++"""Explicitly allow just the local Pi entry point in this deployment."""
++import os
++from pathlib import Path
++ROOT=Path(__file__).resolve().parents[4]
++
++def enabled():
++    return os.environ.get("DSW_NATIVE_PI")==str(ROOT) and (ROOT/"pi-local.sh").is_file()
++
++def trusted(harness):
++    return (enabled() and harness.get("name")=="custom" and harness.get("id")=="pi"
++        and harness.get("command")==[str(ROOT/"pi-local.sh")] and not harness.get("runtime")
++        and not harness.get("intervention") and harness.get("version")=="pi-sdk@1.10.0+dsw-local-v1")
++
++def allowed(kind,tools):
++    return (enabled() and kind=="local" and tools["manifest"]["provider"]=="librarian")
+--- a/packages/skill-rsi/skill_rsi/rollout/episode_launch.py
++++ b/packages/skill-rsi/skill_rsi/rollout/episode_launch.py
+@@ -137,7 +137,10 @@
+     if task_tools is not None:
+         from .tools import fingerprint
+ 
+-        if config["execution"]["kind"] != "docker" or config["execution"].get("pass_env"):
++        from .dsw_pi import allowed, trusted
++        kind = config["execution"]["kind"]
++        local_pi = allowed(kind, task_tools) and trusted(harness)
++        if (kind != "docker" and not local_pi) or config["execution"].get("pass_env"):
+             raise ValueError("Task tools must run in an isolated Docker execution environment")
+         spec = task_tools["manifest"]
+         env["SKILL_RSI_TASK_TOOLS"] = spec["provider"]
+--- /dev/null
++++ b/packages/skill-rsi/skill_rsi/rollout/fixed_writer.py
+@@ -0,0 +1,14 @@
++
++def filtered(response):
++    return (response.get("choices") or [{}])[0].get("finish_reason")=="content_filter"
++
++def install():
++    from environments.synthetic_fs import clients
++    original=clients._openai_compatible_response_text
++    def checked(body):
++        if filtered(body):
++            # The task worker never runs private scoring, and the provider
++            # denied this write. Report a tool error without changing state.
++            raise ValueError("Provider filtered this operation. No file was written. Skip this content and do not retry.")
++        return original(body)
++    clients._openai_compatible_response_text=checked
+--- a/packages/skill-rsi/skill_rsi/rollout/harness.py
++++ b/packages/skill-rsi/skill_rsi/rollout/harness.py
+@@ -22,9 +22,10 @@
+     result = deepcopy(value)
+     name = result.get("name")
+     get_driver(name)
++    from .dsw_pi import trusted
+     if "task_tools" in result:
+         if (result["task_tools"] is not True or name != "custom" or result.get("intervention")
+-                or not result.get("runtime")):
++                or (not result.get("runtime") and not trusted(result))):
+             raise ValueError("task_tools requires a custom Docker runtime without interventions")
+     if "compaction" in result:
+         from .compaction import normalize_compaction
+--- a/packages/skill-rsi/skill_rsi/rollout/runners/pi.py
++++ b/packages/skill-rsi/skill_rsi/rollout/runners/pi.py
+@@ -123,11 +123,11 @@
+     if not os.environ.get("SKILL_RSI_TASK_TOOLS"):
+         raise ValueError("Pi requires a task_tools suite")
+     seed = os.environ.get("SKILL_RSI_ROLLOUT_SEED")
+-    async with ToolSession(Path(os.environ["SKILL_RSI_WORKSPACE"])) as session:
++    async with ToolSession(Path(os.environ["SKILL_RSI_WORKSPACE"]), python=os.getenv("DSW_PI_TOOLS_PYTHON","/usr/local/bin/python")) as session:
+         return await run_pi(
+             session,
+-            runner=Path("/opt/pi/runner.ts"),
+-            node="/opt/pi/bin/node",
++            runner=Path(os.getenv("DSW_PI_TS","/opt/pi/runner.ts")),
++            node=os.getenv("DSW_PI_NODE","/opt/pi/bin/node"),
+             prompt=Path(os.environ["SKILL_RSI_PROMPT_FILE"]).read_text(encoding="utf-8"),
+             endpoint=os.environ["OPENAI_BASE_URL"],
+             api_key=os.environ["OPENAI_API_KEY"],
+--- a/packages/skill-rsi/skill_rsi/rollout/suites.py
++++ b/packages/skill-rsi/skill_rsi/rollout/suites.py
+@@ -98,7 +98,8 @@
+                "input_sha256": digest(encode(inventory)), "execution": spec.to_dict()}
+         tools = _task_tools(suite, task)
+         if tools is not None:
+-            if spec.kind != "docker" or spec.pass_env:
++            from .dsw_pi import allowed
++            if (spec.kind != "docker" and not allowed(spec.kind, tools)) or spec.pass_env:
+                 raise ValueError("Structured task tools require Docker without pass_env")
+             row["task_tools"] = tools
+         row["revision"] = digest(encode(row))
+--- a/packages/skill-rsi/skill_rsi/rollout/tools.py
++++ b/packages/skill-rsi/skill_rsi/rollout/tools.py
+@@ -69,7 +69,10 @@
+     if name == "librarian":
+         from skill_rsi.benchmarks.librarian.tools import LibrarianTools
+ 
++        if os.getenv("SKILL_RSI_TOOL_BASE_URL") == "http://127.0.0.1:8101/v1":
++            from .fixed_writer import install
++            install()
+         return LibrarianTools(workspace)
+     from importlib.metadata import entry_points
+ 
+     plugins = list(entry_points(group="skill_rsi.task_tools", name=name))
